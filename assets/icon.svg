@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- Ding: Markdown's heading mark in paper on ink, with the brass bell dot. -->
+  <rect x="16" y="16" width="224" height="224" rx="56" fill="#1B2230"/>
+  <g fill="#F5F6F8">
+    <rect x="96" y="66" width="20" height="128" rx="10" transform="rotate(10 106 130)"/>
+    <rect x="146" y="66" width="20" height="128" rx="10" transform="rotate(10 156 130)"/>
+    <rect x="66" y="98" width="124" height="20" rx="10"/>
+    <rect x="62" y="144" width="124" height="20" rx="10"/>
+  </g>
+  <circle cx="194" cy="66" r="16" fill="#D9A441"/>
+</svg>

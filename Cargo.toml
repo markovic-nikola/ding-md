@@ -14,3 +14,19 @@ path = "src/main.rs"
 [dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "215b9d60a1faf1cef9bcad95dd07430d36c35382", features = ["native-file-dialog"] }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "215b9d60a1faf1cef9bcad95dd07430d36c35382", default-features = false, features = ["markdown", "syntax"] }
+
+[profile.release]
+strip = true
+
+# Packaging with Rune's bundler (`rune bundle`); the single source for the app's name, ID,
+# icon and file associations. build.rs passes `name` and `id` to the app at compile time.
+[package.metadata.rune.bundle]
+name = "Ding"
+bin = "ding"
+id = "md.ding.Ding"
+icon = "assets/icon.svg"
+category = "Utility;TextEditor;"
+# The bundler writes this into the .deb as `Maintainer:` (on Linux that is its only use).
+copyright = "Nikola Markovic <markovic.nikola.kv@gmail.com>"
+file_types = ["md:text/markdown::Editor", "markdown:text/markdown::Editor"]
+formats = ["linux-dir", "tar-gz", "deb"]

@@ -7,7 +7,9 @@ use rune::{CloseResponse, FileDialogOptions, KeyEvent, Tx};
 
 use crate::doc::Document;
 
-pub const APP_NAME: &str = "Ding";
+/// From `[package.metadata.rune.bundle]` in Cargo.toml, via build.rs.
+pub const APP_NAME: &str = env!("DING_APP_NAME");
+pub const APP_ID: &str = env!("DING_APP_ID");
 const MD_EXTENSIONS: &[&str] = &["md", "markdown", "mdown", "mkd", "txt"];
 
 #[derive(Clone, Copy, PartialEq, Eq)]

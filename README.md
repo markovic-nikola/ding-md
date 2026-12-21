@@ -10,6 +10,36 @@ cargo run -- path/to/file.md
 
 Without a file it opens an empty, untitled document. The first build fetches Rune and the pinned toolchain (see `rust-toolchain.toml`), so it takes a few minutes.
 
+## Install
+
+Packaging uses Rune's CLI. Install it once, at the Rune revision `Cargo.toml` pins:
+
+```sh
+cargo install --locked --git https://github.com/anomalyco/rune --rev <rev> rune-cli
+```
+
+**For your user, no root:** builds a release and puts the binary, desktop entry and icon under `~/.local`, so Ding shows up in your app launcher and in "Open With" for `.md` files.
+
+```sh
+scripts/install.sh
+scripts/install.sh --uninstall
+```
+
+**As packages:** writes a `.deb`, a `.tar.gz` and a plain folder layout to `target/bundle/`.
+
+```sh
+rune bundle
+sudo apt install ./target/bundle/ding-md_*.deb
+```
+
+To make Ding the default app for Markdown files:
+
+```sh
+xdg-mime default md.ding.Ding.desktop text/markdown
+```
+
+Name, app ID, icon, categories and file types live in one place: `[package.metadata.rune.bundle]` in `Cargo.toml`. The bundler generates the desktop entry from it, and `build.rs` passes the name and ID to the app.
+
 ## Use
 
 | Action               | Keys            |
@@ -42,6 +72,8 @@ Scenes (`sample`, `write`, `read`, `unsaved`) are defined in `src/main.rs`.
 - `src/marks.rs`: finds Markdown syntax so the editor can draw it in graphite
 - `src/theme.rs`: the palette and type, the single source for every colour and size
 - `src/view.rs`: the UI
+- `assets/icon.svg`: the app icon
+- `scripts/install.sh`: per-user install from the bundler's output
 
 ## Updating Rune
 
