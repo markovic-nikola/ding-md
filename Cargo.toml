@@ -13,7 +13,7 @@ path = "src/main.rs"
 # Its rust-toolchain.toml at this revision is mirrored in ours.
 [dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "215b9d60a1faf1cef9bcad95dd07430d36c35382", features = ["native-file-dialog"] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "215b9d60a1faf1cef9bcad95dd07430d36c35382", default-features = false, features = ["markdown", "syntax"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "215b9d60a1faf1cef9bcad95dd07430d36c35382", default-features = false, features = ["markdown", "menu", "syntax"] }
 
 [profile.release]
 strip = true

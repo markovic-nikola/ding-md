@@ -1,18 +1,19 @@
 //! The window: a header that is also the title bar, then the editor (as source or live), the
 //! preview, or both, and a quiet word count along the bottom.
 
-use rune::{Cx, El, ScrollSpec, Span, SurfaceFit, Tx, col, el, row, text, text_input};
-use rune::tok::motion;
-use rune_kit::Markdown;
+use std::path::Path;
 
-use crate::app::{Mode, State};
-use crate::{find, live};
+use rune::{Cx, El, Icon, ScrollSpec, Span, SurfaceFit, Tx, col, el, icon, row, text, text_input};
+use rune::tok::motion;
+use rune_kit::{Kit, Markdown, Menu, MenuItem};
+
+use crate::app::{Mode, Popup, State, Then};
+use crate::session::Width;
+use crate::{find, keys, live, marks, outline};
 use crate::marks::Mark;
-use crate::theme::{self, CHROME, EDITOR, Palette, QUIET};
+use crate::theme::{self, CHROME, Palette, QUIET};
 use crate::toolbar::toolbar;
 
-/// Comfortable reading measure for both panes.
-const MEASURE: f32 = 720.0;
 pub const HEADER_H: f32 = 48.0;
 /// The editor's scroll viewport, which find scrolls to bring a match into view.
 pub const EDITOR_PANE: &str = "editor-pane";
@@ -23,9 +24,13 @@ const PANE_PAD_TOP: f32 = 20.0;
 const MODE_SLOT: f32 = 52.0;
 const MARKER_W: f32 = 14.0;
 /// Images in Live mode fit the text column and stay shorter than this.
-const PICTURE_MAX_W: f32 = MEASURE - 2.0 * PANE_PAD_X;
 const PICTURE_MAX_H: f32 = 420.0;
 const PICTURE_GAP: f32 = 8.0;
+
+/// A pane's width: the chosen line width at the chosen zoom, plus its margins.
+fn measure(s: &State) -> f32 {
+    s.settings.width.points() * s.settings.zoom + 2.0 * PANE_PAD_X
+}
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if !cx.is_maximized() {
@@ -35,6 +40,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let dark = cx.system_dark();
     let p = theme::palette(dark);
     let insets = cx.chrome_insets();
+    let kit = theme::chrome_kit(&p);
+    // Open menus draw here, above everything else.
+    let mut layer = Vec::new();
 
     let body = match s.mode {
         Mode::Write => editor(s, &p, false),
@@ -43,7 +51,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             .h_full()
             .child(
                 // Sits on the text column, its first tool over the text's left edge.
-                row().w_full().max_w(MEASURE).self_center().px(PANE_PAD_X - 7.0).pt(6.0).child(toolbar(s, &p)),
+                row().w_full().max_w(measure(s)).self_center().px(PANE_PAD_X - 7.0).pt(6.0).child(toolbar(s, &p)),
             )
             .child(editor(s, &p, true).grow(1.0).min_h(0.0)),
         Mode::Read => preview(s, &p),
@@ -55,12 +63,25 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             .child(preview(s, &p).grow(1.0).min_w(0.0)),
     };
 
+    let body = if s.settings.outline {
+        row()
+            .w_full()
+            .h_full()
+            .child(outline::sidebar(s, &p))
+            .child(el().w(1.0).h_full().fill(p.rule))
+            .child(col().grow(1.0).min_w(0.0).h_full().child(body))
+    } else {
+        body
+    };
+
     let mut root = col()
         .w_full()
         .h_full()
         .fill(p.paper)
-        .child(header(s, &p, insets.leading, insets.trailing));
-    if s.pending.is_some() {
+        .child(header(s, &p, insets.leading, insets.trailing, &kit, &mut layer));
+    if s.conflict {
+        root = root.child(conflict_bar(s, &p));
+    } else if s.pending.is_some() {
         root = root.child(unsaved_bar(s, &p));
     } else if let Some(notice) = &s.notice {
         root = root.child(notice_bar(notice, &p));
@@ -68,35 +89,132 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if let Some(f) = &s.find {
         root = root.child(find::bar(f, s, &p));
     }
-    root.child(col().key("body").w_full().grow(1.0).min_h(0.0).child(body))
+    let root = root
+        .child(col().key("body").w_full().grow(1.0).min_h(0.0).child(body))
         .child(status(s, &p))
         // Dropping a Markdown file anywhere on the window opens it.
         .accepts_files(crate::app::is_markdown)
         .on_drop_files(|s: &mut State, paths, tx: &mut Tx| s.open_dropped(paths, tx))
+        // The editor's own menu offers Spellcheck too; it's the same setting.
+        .on_spellcheck(s.settings.spellcheck, |s: &mut State, on, _| s.change(|o| o.spellcheck = on));
+    rune_kit::root(root, layer)
 }
 
 // ---- Header --------------------------------------------------------------------------------
 
-fn header(s: &State, p: &Palette, lead: f32, trail: f32) -> El {
-    let dot = el().key("dirty-dot").size(6.0, 6.0).radius(3.0);
-    let dot = if s.doc.dirty() { dot.fill(p.brass).label("Unsaved changes") } else { dot };
-    let name = row()
-        .gap(8.0)
-        .items_center()
-        .child(text(s.doc.name()).font(CHROME).color(p.ink).truncate())
-        .child(dot);
-
+fn header(s: &State, p: &Palette, lead: f32, trail: f32, kit: &Kit, layer: &mut Vec<El>) -> El {
     row()
         .key("header")
         .window_drag()
         .w_full()
         .h(HEADER_H)
-        .pl(20.0 + lead)
+        .pl(12.0 + lead)
         .pr(12.0 + trail)
         .items_center()
         .justify_between()
-        .child(name.shrink())
-        .child(modes(s, p))
+        .child(file_menu(s, p, kit, layer).shrink())
+        .child(row().items_center().gap(8.0).child(view_menu(s, p, kit, layer)).child(modes(s, p)))
+}
+
+/// A quiet header button that opens `popup`.
+fn menu_button(s: &State, p: &Palette, key: &'static str, label: &'static str, popup: Popup) -> El {
+    row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .expanded(s.popup == Some(popup))
+        .focusable(true)
+        .h(30.0)
+        .px(8.0)
+        .gap(6.0)
+        .items_center()
+        .radius(6.0)
+        .hover_fill(p.hover)
+        .on_press(move |s: &mut State, _: &mut Tx| s.toggle_popup(popup))
+}
+
+/// A header menu in Ding's colours.
+fn menu(key: &'static str, trigger: El, open: bool, p: &Palette) -> Menu {
+    Menu::new(key)
+        .trigger(trigger)
+        .open(open)
+        .on_close(|s: &mut State| s.popup = None)
+        .surface_fill(p.paper)
+        .border_color(p.rule)
+        .selected_fill(p.hover)
+        .check_color(p.brass)
+}
+
+/// The file's name, which opens recent files, Open and New.
+fn file_menu(s: &State, p: &Palette, kit: &Kit, layer: &mut Vec<El>) -> El {
+    let dot = el().key("dirty-dot").size(6.0, 6.0).radius(3.0);
+    let dot = if s.doc.dirty() { dot.fill(p.brass).label("Unsaved changes") } else { dot };
+    let trigger = menu_button(s, p, "file-button", "Recent files", Popup::File)
+        .child(text(s.doc.name()).font(CHROME).color(p.ink).truncate())
+        .child(icon(&CHEVRON, 12.0).color(p.graphite))
+        .child(dot);
+    let mut menu = menu("file-menu", trigger, s.popup == Some(Popup::File), p)
+        .min_width(300.0)
+        .max_width(420.0);
+    let recent: Vec<_> = s.session.recent().into_iter().filter(|r| Some(r) != s.doc.path.as_ref()).collect();
+    menu = menu.group_label(if recent.is_empty() { "No recent files yet" } else { "Recent" });
+    for (i, path) in recent.into_iter().enumerate() {
+        let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
+        let place = path.parent().map(home_relative).unwrap_or_default();
+        menu = menu.item(
+            MenuItem::new(name)
+                .key(format!("recent-{i}"))
+                .description(place)
+                .on_select_tx(move |s: &mut State, tx: &mut Tx| s.open_recent(path.clone(), tx)),
+        );
+    }
+    menu.separator()
+        .item(MenuItem::new("Open…").key("menu-open").shortcut(keys::OPEN.label()).on_select_tx(|s: &mut State, tx: &mut Tx| s.request(Then::Open, tx)))
+        .item(MenuItem::new("New").key("menu-new").shortcut(keys::NEW.label()).on_select_tx(|s: &mut State, tx: &mut Tx| s.request(Then::New, tx)))
+        .build(kit, layer)
+}
+
+/// `dir` with the home folder shown as `~`.
+fn home_relative(dir: &Path) -> String {
+    match std::env::home_dir().and_then(|home| dir.strip_prefix(home).ok().map(Path::to_path_buf)) {
+        Some(rest) if rest.as_os_str().is_empty() => "~".into(),
+        Some(rest) => format!("~/{}", rest.display()),
+        None => dir.display().to_string(),
+    }
+}
+
+/// Outline, focus, spelling, zoom and line width.
+fn view_menu(s: &State, p: &Palette, kit: &Kit, layer: &mut Vec<El>) -> El {
+    let o = s.settings;
+    let trigger = menu_button(s, p, "view-button", "View options", Popup::View)
+        .child(text("View").font(CHROME).color(p.graphite))
+        .child(icon(&CHEVRON, 12.0).color(p.graphite));
+    let toggle = |key: &'static str, label: &'static str, on: bool, chord: keys::Chord, f: fn(&mut crate::session::Settings)| {
+        MenuItem::new(label).key(key).checked(on).shortcut(chord.label()).on_select(move |s: &mut State| s.change(f))
+    };
+    let zoom = |key: &'static str, label: &'static str, chord: keys::Chord, step: i32| {
+        MenuItem::new(label).key(key).shortcut(chord.label()).on_select(move |s: &mut State| s.zoom(step))
+    };
+    let mut menu = menu("view-menu", trigger, s.popup == Some(Popup::View), p)
+        .min_width(260.0)
+        .item(toggle("view-outline", "Outline", o.outline, keys::OUTLINE, |o| o.outline ^= true))
+        .item(toggle("view-focus", "Focus on the paragraph", o.focus, keys::FOCUS, |o| o.focus ^= true))
+        .item(toggle("view-spelling", "Check spelling", o.spellcheck, keys::SPELLING, |o| o.spellcheck ^= true))
+        .separator()
+        .item(zoom("view-zoom-in", "Bigger text", keys::ZOOM_IN, 1))
+        .item(zoom("view-zoom-out", "Smaller text", keys::ZOOM_OUT, -1))
+        .item(zoom("view-zoom-reset", "Actual size", keys::ZOOM_RESET, 0).description(format!("Now {:.0}%", o.zoom * 100.0)))
+        .separator()
+        .group_label("Line width");
+    for (width, label) in Width::ALL {
+        menu = menu.item(
+            MenuItem::new(label)
+                .key(format!("view-width-{label}"))
+                .radio(o.width == width)
+                .on_select(move |s: &mut State| s.set_width(width)),
+        );
+    }
+    menu.build(kit, layer)
 }
 
 /// Write · Live · Split · Read as plain words; a short brass bar under the current one springs
@@ -140,15 +258,17 @@ fn modes(s: &State, p: &Palette) -> El {
 /// The Markdown source: plain with syntax in graphite, or `live`, dressed as the page.
 fn editor(s: &State, p: &Palette, live: bool) -> El {
     let doc = &s.doc;
+    let zoom = s.settings.zoom;
     let field = if live {
-        let page = theme::page(p);
+        let page = theme::page(p, zoom);
         let caret = doc.edit.focused.then_some(doc.edit.anchor..doc.edit.focus);
         let mut d = live::dress(&doc.text, &doc.marks, caret, &page, p);
         // Each loaded image shows under its line; its markup hides unless the line is edited.
         let mut pictures = Vec::new();
         for (r, editing) in &d.images {
             if let Some((image, [w, h])) = s.pictures.get(doc, &doc.text[r.clone()]) {
-                let scale = (PICTURE_MAX_W / w).min(PICTURE_MAX_H / h).min(1.0);
+                let max_w = measure(s) - 2.0 * PANE_PAD_X;
+                let scale = (max_w / w).min(PICTURE_MAX_H * zoom / h).min(1.0);
                 let (w, h) = (w * scale, h * scale);
                 let frame = el().size(w, h).radius(6.0).clip_rounded(6.0).pixels_fit(image.pixels(), SurfaceFit::Fit);
                 pictures.push((r.end, h + 2.0 * PICTURE_GAP, row().py(PICTURE_GAP).child(frame)));
@@ -157,6 +277,7 @@ fn editor(s: &State, p: &Palette, live: bool) -> El {
                 }
             }
         }
+        d.spans.extend(focus_dimming(s, p));
         let mut field = text_input(&doc.edit, page.body)
             .label("Document")
             .spans(d.spans)
@@ -177,18 +298,22 @@ fn editor(s: &State, p: &Palette, live: bool) -> El {
                 Mark::Heading(_) => Some(Span::new(r.start, r.end).weight(600.0)),
                 _ => None,
             })
+            .chain(focus_dimming(s, p))
             .collect();
-        text_input(&doc.edit, EDITOR).label("Markdown source").spans(spans)
+        text_input(&doc.edit, theme::editor(zoom)).label("Markdown source").spans(spans)
     };
+    let headings = outline::headings(&doc.text, &doc.marks);
     let field = field
-        .text_highlights(find::highlights(s, p))
+        .text_highlights(find::highlights(s, p).into_iter().chain(outline::editor_marks(&headings)))
+        .spellcheck(s.settings.spellcheck)
+        .spellcheck_skip(marks::unspelled(&doc.text, &doc.marks))
         .key("editor")
         .placeholder("Start writing", p.graphite)
         .color(p.ink)
         .caret(p.brass, p.selection)
         .return_inserts_newline(true)
         .w_full()
-        .max_w(MEASURE)
+        .max_w(measure(s))
         .self_center()
         .px(PANE_PAD_X)
         .pt(PANE_PAD_TOP)
@@ -200,6 +325,20 @@ fn editor(s: &State, p: &Palette, live: bool) -> El {
     col().key(EDITOR_PANE).w_full().h_full().scroll(ScrollSpec::default()).child(field)
 }
 
+/// In focus mode, everything but the paragraph being written fades back.
+fn focus_dimming(s: &State, p: &Palette) -> Vec<Span> {
+    let doc = &s.doc;
+    if !s.settings.focus || !doc.edit.focused {
+        return Vec::new();
+    }
+    let here = live::paragraph(&doc.text, doc.edit.focus);
+    [0..here.start, here.end..doc.text.len()]
+        .into_iter()
+        .filter(|r| !r.is_empty())
+        .map(|r| Span::new(r.start, r.end).color(p.dim))
+        .collect()
+}
+
 fn preview(s: &State, p: &Palette) -> El {
     let content = if s.doc.text.trim().is_empty() {
         let hint = match s.mode {
@@ -208,14 +347,19 @@ fn preview(s: &State, p: &Palette) -> El {
         };
         text(hint).font(QUIET).color(p.graphite)
     } else {
-        Markdown::from_shared(s.doc.text.clone()).key("preview").render(&theme::markdown(p))
+        let headings = outline::headings(&s.doc.text, &s.doc.marks);
+        Markdown::from_shared(s.doc.text.clone())
+            .key("preview")
+            // Keyed by heading, so the outline can scroll to them.
+            .block_keys(headings.iter().enumerate().map(|(i, h)| (h.line.start, outline::preview_key(i))))
+            .render(&theme::markdown(p, s.settings.zoom))
     };
     col()
         .key("preview-pane")
         .w_full()
         .h_full()
         .scroll(ScrollSpec::default())
-        .child(col().w_full().max_w(MEASURE).self_center().px(PANE_PAD_X).pt(PANE_PAD_TOP + 2.0).pb(48.0).child(content))
+        .child(col().w_full().max_w(measure(s)).self_center().px(PANE_PAD_X).pt(PANE_PAD_TOP + 2.0).pb(48.0).child(content))
 }
 
 // ---- Bars ----------------------------------------------------------------------------------
@@ -226,32 +370,41 @@ fn status(s: &State, p: &Palette) -> El {
         1 => "1 word".to_string(),
         n => format!("{n} words"),
     };
+    let zoom = match s.settings.zoom {
+        1.0 => String::new(),
+        z => format!("{:.0}%", z * 100.0),
+    };
     row()
         .key("status")
         .role("status")
         .w_full()
         .h(STATUS_H)
         .px(20.0)
+        .gap(16.0)
         .items_center()
         .justify_end()
+        .child(text(zoom).font(QUIET).color(p.graphite))
         .child(text(words).font(QUIET).color(p.graphite))
 }
 
-fn unsaved_bar(s: &State, p: &Palette) -> El {
-    let button = |key: &'static str, label: &'static str, primary: bool, f: fn(&mut State, &mut Tx)| {
-        el().key(key)
-            .role("button")
-            .focusable(true)
-            .px(12.0)
-            .h(28.0)
-            .items_center()
-            .radius(6.0)
-            .hover_fill(p.hover)
-            .on_press(move |s: &mut State, tx: &mut Tx| f(s, tx))
-            .child(text(label).font(CHROME).color(if primary { p.brass } else { p.ink }))
-    };
+/// A text button for the bars; `primary` is the one Return would mean.
+fn bar_button(p: &Palette, key: &'static str, label: &'static str, primary: bool, f: fn(&mut State, &mut Tx)) -> El {
+    el().key(key)
+        .role("button")
+        .focusable(true)
+        .px(12.0)
+        .h(28.0)
+        .items_center()
+        .radius(6.0)
+        .hover_fill(p.hover)
+        .on_press(move |s: &mut State, tx: &mut Tx| f(s, tx))
+        .child(text(label).font(CHROME).color(if primary { p.brass } else { p.ink }))
+}
+
+/// A question across the window, with its answers on the right.
+fn question_bar(key: &'static str, question: String, p: &Palette) -> El {
     row()
-        .key("unsaved-bar")
+        .key(key)
         .role("alert")
         .w_full()
         .h(44.0)
@@ -260,10 +413,21 @@ fn unsaved_bar(s: &State, p: &Palette) -> El {
         .gap(4.0)
         .items_center()
         .fill(p.raised)
-        .child(text(format!("Save changes to {}?", s.doc.name())).font(CHROME).color(p.ink).grow(1.0).truncate())
-        .child(button("unsaved-cancel", "Cancel", false, |s, _| s.cancel_pending()))
-        .child(button("unsaved-discard", "Don't save", false, State::discard_and_continue))
-        .child(button("unsaved-save", "Save", true, State::save_and_continue))
+        .child(text(question).font(CHROME).color(p.ink).grow(1.0).truncate())
+}
+
+fn unsaved_bar(s: &State, p: &Palette) -> El {
+    question_bar("unsaved-bar", format!("Save changes to {}?", s.doc.name()), p)
+        .child(bar_button(p, "unsaved-cancel", "Cancel", false, |s, _| s.cancel_pending()))
+        .child(bar_button(p, "unsaved-discard", "Don't save", false, State::discard_and_continue))
+        .child(bar_button(p, "unsaved-save", "Save", true, State::save_and_continue))
+}
+
+fn conflict_bar(s: &State, p: &Palette) -> El {
+    let question = format!("{} changed on disk while you were editing. Which version stays?", s.doc.name());
+    question_bar("conflict-bar", question, p)
+        .child(bar_button(p, "conflict-theirs", "The one on disk", false, State::take_theirs))
+        .child(bar_button(p, "conflict-mine", "Mine", true, State::keep_mine))
 }
 
 fn notice_bar(notice: &str, p: &Palette) -> El {
@@ -276,3 +440,12 @@ fn notice_bar(notice: &str, p: &Palette) -> El {
         .fill(p.raised)
         .child(text(notice).font(CHROME).color(p.ink).wrap())
 }
+
+// ---- Icons ---------------------------------------------------------------------------------
+
+/// Marks a header button that opens a menu.
+static CHEVRON: Icon = Icon {
+    name: "ding-chevron",
+    view: 16.0,
+    body: r#"<path d="M4.5 6.5L8 10l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};

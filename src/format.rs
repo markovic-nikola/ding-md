@@ -47,12 +47,9 @@ pub fn apply(text: &str, sel: (usize, usize), marks: &[(Range<usize>, Mark)], fo
 /// Narrows a change to the characters that differ, so undo selects only what formatting
 /// added or removed: `## ` rather than the whole line.
 fn tighten(text: &str, c: Change) -> Change {
-    let (old, new) = (&text[c.range.clone()], c.text.as_str());
-    let prefix = old.chars().zip(new.chars()).take_while(|(a, b)| a == b).map(|(a, _)| a.len_utf8()).sum::<usize>();
-    let (old, new) = (&old[prefix..], &new[prefix..]);
-    let suffix = old.chars().rev().zip(new.chars().rev()).take_while(|(a, b)| a == b).map(|(a, _)| a.len_utf8()).sum::<usize>();
+    let (prefix, suffix) = crate::doc::common_ends(&text[c.range.clone()], &c.text);
     let start = c.range.start + prefix;
-    Change { range: start..c.range.end - suffix, text: new[..new.len() - suffix].to_string(), select: c.select }
+    Change { range: start..c.range.end - suffix, text: c.text[prefix..c.text.len() - suffix].to_string(), select: c.select }
 }
 
 /// Whether the selection is already formatted this way, for the toolbar to show.

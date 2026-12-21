@@ -9,17 +9,21 @@ use rune::{CloseResponse, FileDialogOptions, Key, KeyEvent, Tx, WakeKey};
 use crate::doc::Document;
 use crate::find::{self, Find};
 use crate::pictures::Pictures;
-use crate::session::Session;
+use crate::outline;
+use crate::session::{Session, Settings, Width, ZOOMS};
 use crate::format::{self, Format};
-use crate::toolbar;
+use crate::{keys, toolbar};
 
 /// From `[package.metadata.rune.bundle]` in Cargo.toml, via build.rs.
 pub const APP_NAME: &str = env!("DING_APP_NAME");
 pub const APP_ID: &str = env!("DING_APP_ID");
 const MD_EXTENSIONS: &[&str] = &["md", "markdown", "mdown", "mkd", "txt"];
-/// A named file saves itself this long after the last edit.
+/// A named file saves itself (and an untitled one its draft) this long after the last edit.
 const AUTOSAVE_AFTER: Duration = Duration::from_secs(1);
 const AUTOSAVE: WakeKey = WakeKey::new(1);
+/// How often to look for changes other programs made to the open file.
+const DISK_CHECK_EVERY: Duration = Duration::from_millis(1500);
+const DISK_CHECK: WakeKey = WakeKey::new(2);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -48,6 +52,15 @@ pub enum Then {
     Close,
 }
 
+/// The header's menus.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Popup {
+    /// Recent files, Open and New, under the file's name.
+    File,
+    /// Outline, focus, spelling, zoom and line width.
+    View,
+}
+
 pub struct State {
     pub doc: Document,
     pub mode: Mode,
@@ -60,16 +73,25 @@ pub struct State {
     /// Set by each edit; `poll` turns it into an autosave deadline.
     edited: bool,
     autosave_due: Option<f64>,
+    next_disk_check: f64,
+    /// Another program changed the file while it had unsaved changes here: saving waits until
+    /// the user picks a version.
+    pub conflict: bool,
     /// What the next launch restores.
     pub session: Session,
+    pub settings: Settings,
+    /// The open menu, if any.
+    pub popup: Option<Popup>,
     /// The document's images, for Live mode.
     pub pictures: Pictures,
 }
 
 impl State {
-    /// Opens `path`, else the file open last time; the mode is the one last used.
+    /// Opens `path`; without one, a draft a crash left behind, else the file open last time.
+    /// The mode is the one last used.
     pub fn new(path: Option<PathBuf>, session: Session) -> Self {
-        let path = path.or_else(|| session.last_file());
+        let draft = if path.is_none() { session.draft() } else { None };
+        let path = path.or_else(|| session.last_file()).filter(|_| draft.is_none());
         let mut s = State {
             doc: Document::empty(),
             mode: session.mode().unwrap_or(Mode::Live),
@@ -78,11 +100,19 @@ impl State {
             find: None,
             edited: false,
             autosave_due: None,
+            next_disk_check: 0.0,
+            conflict: false,
+            settings: session.settings(),
+            popup: None,
             session,
             pictures: Pictures::default(),
         };
         if let Some(path) = path {
             s.load(&path);
+        }
+        if let Some(text) = draft {
+            s.doc = Document::recovered(text);
+            s.notice = Some("Recovered the untitled document Ding had open when it last stopped unexpectedly.".into());
         }
         s
     }
@@ -135,6 +165,61 @@ impl State {
         true
     }
 
+    // ---- View settings ---------------------------------------------------------------------
+
+    /// Changes the settings and keeps them for the next launch.
+    pub fn change(&mut self, f: impl FnOnce(&mut Settings)) {
+        f(&mut self.settings);
+        self.session.keep_settings(&self.settings);
+    }
+
+    /// One step bigger (`1`) or smaller (`-1`) along `ZOOMS`; `0` back to 100%.
+    pub fn zoom(&mut self, step: i32) {
+        let now = ZOOMS.iter().position(|z| *z == self.settings.zoom).unwrap_or(2);
+        let next = match step {
+            0 => 1.0,
+            _ => ZOOMS[(now as i32 + step).clamp(0, ZOOMS.len() as i32 - 1) as usize],
+        };
+        self.change(|s| s.zoom = next);
+    }
+
+    pub fn set_width(&mut self, width: Width) {
+        self.change(|s| s.width = width);
+    }
+
+    /// Match case or whole words changed: the find bar starts again from the caret.
+    pub fn change_find(&mut self, f: impl FnOnce(&mut Settings), tx: &mut Tx) {
+        self.change(f);
+        self.find_changed(tx);
+        tx.focus("find", false);
+    }
+
+    pub fn toggle_popup(&mut self, popup: Popup) {
+        self.popup = if self.popup == Some(popup) { None } else { Some(popup) };
+    }
+
+    /// Puts the caret at heading `i` of the outline and scrolls the editor and preview to it.
+    pub fn jump_to_heading(&mut self, i: usize, tx: &mut Tx) {
+        let headings = outline::headings(&self.doc.text, &self.doc.marks);
+        let Some(h) = headings.get(i) else { return };
+        // Clear of the top edge by about a line.
+        let margin = 24.0;
+        // The caret moves in every mode, so the outline marks the section and editing resumes there.
+        (self.doc.edit.anchor, self.doc.edit.focus) = (h.words, h.words);
+        if self.mode != Mode::Read {
+            tx.focus("editor", false);
+            tx.scroll_key_to(outline::editor_key(i), margin);
+        }
+        if matches!(self.mode, Mode::Read | Mode::Split) {
+            tx.scroll_key_to(outline::preview_key(i), margin);
+        }
+    }
+
+    pub fn open_recent(&mut self, path: PathBuf, tx: &mut Tx) {
+        self.popup = None;
+        self.request(Then::OpenFile(path), tx);
+    }
+
     // ---- Find and replace ------------------------------------------------------------------
 
     /// Opens the find bar, starting from the selected words; `replacing` shows the replace field.
@@ -162,7 +247,7 @@ impl State {
     /// After the query changes: the match nearest the caret becomes current.
     pub fn find_changed(&mut self, tx: &mut Tx) {
         let Some(find) = &mut self.find else { return };
-        let found = find::matches(&self.doc.text, &find.query.text);
+        let found = find::matches(&self.doc.text, &find.query.text, self.settings);
         find.current = find::nearest(&found, self.doc.edit.range().0);
         self.show_match(&found, tx);
     }
@@ -170,7 +255,7 @@ impl State {
     /// Moves to the next (`1`) or previous (`-1`) match, wrapping around.
     pub fn find_step(&mut self, dir: isize, tx: &mut Tx) {
         let Some(find) = &mut self.find else { return };
-        let found = find::matches(&self.doc.text, &find.query.text);
+        let found = find::matches(&self.doc.text, &find.query.text, self.settings);
         if found.is_empty() {
             return;
         }
@@ -187,13 +272,13 @@ impl State {
 
     pub fn replace_current(&mut self, tx: &mut Tx) {
         let Some(find) = &self.find else { return };
-        let found = find::matches(&self.doc.text, &find.query.text);
+        let found = find::matches(&self.doc.text, &find.query.text, self.settings);
         let Some(m) = found.get(find.current).cloned() else { return };
         let with = find.replacement.text.clone();
         let end = m.start + with.len();
         self.replace(m, &with, (end, end), tx);
         // The next match takes this one's place in the count.
-        let found = find::matches(&self.doc.text, &self.find.as_ref().expect("find bar is open").query.text);
+        let found = find::matches(&self.doc.text, &self.find.as_ref().expect("find bar is open").query.text, self.settings);
         if let Some(find) = &mut self.find {
             find.current = find::nearest(&found, end);
         }
@@ -202,7 +287,7 @@ impl State {
 
     pub fn replace_every(&mut self, tx: &mut Tx) {
         let Some(find) = &self.find else { return };
-        let found = find::matches(&self.doc.text, &find.query.text);
+        let found = find::matches(&self.doc.text, &find.query.text, self.settings);
         let Some((range, text)) = find::replace_all(&self.doc.text, &found, &find.replacement.text) else { return };
         let end = range.start + text.len();
         self.replace(range, &text, (end, end), tx);
@@ -214,6 +299,8 @@ impl State {
             Ok(doc) => {
                 self.doc = doc;
                 self.notice = None;
+                self.conflict = false;
+                self.session.add_recent(path);
             }
             Err(err) => self.notice = Some(format!("Couldn't open {}: {err}", path.display())),
         }
@@ -243,6 +330,7 @@ impl State {
             Then::New => {
                 self.doc = Document::empty();
                 self.notice = None;
+                self.conflict = false;
                 tx.set_title(self.title());
                 self.set_mode(if self.mode == Mode::Read { Mode::Live } else { self.mode }, tx);
             }
@@ -256,6 +344,9 @@ impl State {
     }
 
     pub fn discard_and_continue(&mut self, tx: &mut Tx) {
+        if self.doc.path.is_none() {
+            self.session.keep_draft(None);
+        }
         if let Some(then) = self.pending.take() {
             self.run(then, tx);
         }
@@ -272,10 +363,16 @@ impl State {
 
     // ---- Saving ----------------------------------------------------------------------------
 
-    /// Saves a named file with unsaved changes. True when nothing is left unsaved.
+    /// Saves a named file with unsaved changes, unless another program changed it too, and
+    /// keeps an untitled one's text as a draft to recover. True when nothing is left unsaved.
     fn autosave(&mut self, tx: &mut Tx) -> bool {
         self.autosave_due = None;
-        if let (true, Some(path)) = (self.doc.dirty(), self.doc.path.clone()) {
+        if self.doc.path.is_none() {
+            self.session.keep_draft(self.doc.dirty().then_some(&*self.doc.text));
+        }
+        if let (true, Some(path)) = (self.doc.dirty(), self.doc.path.clone())
+            && !self.found_conflict()
+        {
             self.write(&path, None, tx);
         }
         !self.doc.dirty()
@@ -284,14 +381,67 @@ impl State {
     /// Saves to the current file (or asks where), then runs `then` if the save succeeded.
     pub fn save(&mut self, then: Option<Then>, tx: &mut Tx) {
         match self.doc.path.clone() {
+            Some(_) if self.found_conflict() => self.pending = then,
             Some(path) => self.write(&path, then, tx),
             None => save_dialog(self, then, tx),
         }
     }
 
-    fn write(&mut self, path: &Path, then: Option<Then>, tx: &mut Tx) {
+    /// Whether writing now would overwrite another program's changes; then the user chooses.
+    fn found_conflict(&mut self) -> bool {
+        self.conflict |= self.doc.changed_on_disk();
+        self.conflict
+    }
+
+    /// Follows changes other programs make to the file: quietly when nothing here is unsaved,
+    /// else by asking which version to keep.
+    fn check_disk(&mut self, tx: &mut Tx) -> bool {
+        if self.conflict || !self.doc.changed_on_disk() {
+            return false;
+        }
+        if self.doc.dirty() {
+            self.conflict = true;
+        } else {
+            self.reload(tx);
+        }
+        true
+    }
+
+    fn reload(&mut self, tx: &mut Tx) {
+        match self.doc.reload() {
+            Ok(()) => {
+                self.conflict = false;
+                tx.set_title(self.title());
+            }
+            Err(err) => self.notice = Some(format!("Couldn't reload {}: {err}", self.doc.name())),
+        }
+    }
+
+    /// Conflict resolved by keeping this version: it replaces the file.
+    pub fn keep_mine(&mut self, tx: &mut Tx) {
+        self.conflict = false;
+        let then = self.pending.take();
+        if let Some(path) = self.doc.path.clone() {
+            self.write(&path, then, tx);
+        }
+    }
+
+    /// Conflict resolved by taking the file's version; undo brings this one back.
+    pub fn take_theirs(&mut self, tx: &mut Tx) {
+        self.reload(tx);
+        if let Some(then) = self.pending.take().filter(|_| !self.conflict) {
+            self.run(then, tx);
+        }
+    }
+
+    pub(crate) fn write(&mut self, path: &Path, then: Option<Then>, tx: &mut Tx) {
+        let was_untitled = self.doc.path.is_none();
         match self.doc.save_to(path) {
             Ok(()) => {
+                if was_untitled {
+                    self.session.keep_draft(None);
+                    self.session.add_recent(path);
+                }
                 self.notice = None;
                 tx.set_title(self.title());
                 if let Some(then) = then {
@@ -345,16 +495,41 @@ pub fn save_dialog(s: &State, then: Option<Then>, tx: &mut Tx) {
 
 // ---- Window hooks --------------------------------------------------------------------------
 
+/// Alt plus `c`, as the find bar's options use.
+fn is_alt(ev: &KeyEvent, c: char) -> bool {
+    ev.mods.alt && !ev.mods.ctrl && matches!(&ev.key, Key::Text(t) if t.eq_ignore_ascii_case(c.encode_utf8(&mut [0; 4])))
+}
+
 /// Window-wide shortcuts; they run before the focused editor sees the key.
 pub fn on_key_capture(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let shift = ev.mods.shift;
-    if ev.is_command('s') && shift {
+    if ev.key == Key::Escape && s.popup.is_some() {
+        s.popup = None;
+    } else if is_alt(ev, 'c') && s.find.is_some() {
+        s.change_find(|o| o.match_case ^= true, tx);
+    } else if is_alt(ev, 'w') && s.find.is_some() {
+        s.change_find(|o| o.whole_word ^= true, tx);
+    } else if keys::OUTLINE.matches(ev) {
+        s.change(|o| o.outline ^= true);
+    } else if keys::FOCUS.matches(ev) {
+        s.change(|o| o.focus ^= true);
+    } else if keys::SPELLING.matches(ev) {
+        s.change(|o| o.spellcheck ^= true);
+    } else if keys::ZOOM_IN.matches(ev) {
+        s.zoom(1);
+    } else if keys::ZOOM_OUT.matches(ev) {
+        s.zoom(-1);
+    } else if keys::ZOOM_RESET.matches(ev) {
+        s.zoom(0);
+    } else if keys::RECENT.matches(ev) {
+        s.toggle_popup(Popup::File);
+    } else if ev.is_command('s') && shift {
         save_dialog(s, None, tx);
     } else if ev.is_command('s') {
         s.save(None, tx);
-    } else if ev.is_command('o') {
+    } else if keys::OPEN.matches(ev) {
         s.request(Then::Open, tx);
-    } else if ev.is_command('n') {
+    } else if keys::NEW.matches(ev) {
         s.request(Then::New, tx);
     } else if ev.is_command('f') {
         s.open_find(false, tx);
@@ -384,8 +559,13 @@ pub fn on_close(s: &mut State, tx: &mut Tx) {
 /// Runs every frame: loads the document's images, arms the autosave timer after edits, and
 /// saves once it runs out.
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
-    let pictures_changed = s.pictures.follow(&s.doc);
-    if std::mem::take(&mut s.edited) && s.doc.path.is_some() {
+    let mut changed = s.pictures.follow(&s.doc);
+    if now >= s.next_disk_check {
+        s.next_disk_check = now + DISK_CHECK_EVERY.as_secs_f64();
+        tx.wake_after_key(DISK_CHECK, DISK_CHECK_EVERY);
+        changed |= s.check_disk(tx);
+    }
+    if std::mem::take(&mut s.edited) {
         s.autosave_due = Some(now + AUTOSAVE_AFTER.as_secs_f64());
         tx.wake_after_key(AUTOSAVE, AUTOSAVE_AFTER);
     }
@@ -393,7 +573,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         s.autosave(tx);
         return true;
     }
-    pictures_changed
+    changed
 }
 
 pub fn on_close_request(s: &mut State, tx: &mut Tx) -> CloseResponse {

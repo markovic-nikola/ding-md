@@ -101,6 +101,27 @@ pub fn image_markup(text: &str, r: Range<usize>) -> Range<usize> {
     if r.start > 0 && text[..r.start].ends_with('\n') && ends_line { r.start - 1..r.end } else { r }
 }
 
+/// The paragraph holding byte `at` for focus mode: its lines out to the blank lines around it.
+pub fn paragraph(text: &str, at: usize) -> Range<usize> {
+    let mut lines = Vec::new();
+    let mut start = 0;
+    for line in text.split_inclusive('\n') {
+        lines.push(start..start + line.trim_end_matches('\n').len());
+        start += line.len();
+    }
+    if text.is_empty() || text.ends_with('\n') {
+        lines.push(start..start);
+    }
+    let blank = |i: usize| text[lines[i].clone()].trim().is_empty();
+    let here = lines.iter().position(|r| at <= r.end).unwrap_or(lines.len() - 1);
+    if blank(here) {
+        return lines[here].clone();
+    }
+    let first = (0..here).rev().take_while(|&i| !blank(i)).last().unwrap_or(here);
+    let last = (here + 1..lines.len()).take_while(|&i| !blank(i)).last().unwrap_or(here);
+    lines[first].start..lines[last].end
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -108,7 +129,7 @@ mod tests {
 
     fn dressed(text: &str, caret: Option<usize>) -> Dressing {
         let p = theme::palette(false);
-        dress(text, &marks::scan(text), caret.map(|c| c..c), &theme::page(&p), &p)
+        dress(text, &marks::scan(text), caret.map(|c| c..c), &theme::page(&p, 1.0), &p)
     }
 
     #[test]
@@ -127,6 +148,17 @@ mod tests {
         let hidden: Vec<&str> = dressed(text, Some(0)).conceal.iter().map(|r| &text[r.clone()]).collect();
         assert_eq!(hidden, vec!["```\n", "```\n"]);
         assert!(dressed(text, Some(7)).conceal.is_empty());
+    }
+
+    #[test]
+    fn the_paragraph_reaches_the_blank_lines_around_it() {
+        let text = "one\n\ntwo\nthree\n\nfour";
+        assert_eq!(&text[paragraph(text, 0)], "one");
+        assert_eq!(&text[paragraph(text, 7)], "two\nthree");
+        assert_eq!(&text[paragraph(text, 13)], "two\nthree");
+        assert_eq!(paragraph(text, 4), 4..4, "on a blank line, only that line");
+        assert_eq!(&text[paragraph(text, text.len())], "four");
+        assert_eq!(paragraph("", 0), 0..0);
     }
 
     #[test]

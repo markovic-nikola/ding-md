@@ -8,9 +8,13 @@
 mod app;
 mod doc;
 mod find;
+#[cfg(test)]
+mod flows;
 mod format;
+mod keys;
 mod live;
 mod marks;
+mod outline;
 mod pictures;
 mod session;
 mod theme;
@@ -25,6 +29,78 @@ use app::{APP_ID, APP_NAME, Mode, State};
 
 const SAMPLE: &str = include_str!("../assets/sample.md");
 
+/// A headless test scene (`--scene NAME`): its name, and how it sets up the state.
+type Scene = (&'static str, fn(&mut State));
+
+fn sample(s: &mut State) {
+    s.doc = doc::Document::with_text(None, SAMPLE.into());
+}
+
+/// The sample with the caret in its second paragraph.
+fn writing(s: &mut State) {
+    sample(s);
+    let at = SAMPLE.find("A quiet").unwrap_or(0) + 4;
+    s.doc.edit.set_caret(at);
+    s.doc.edit.focused = true;
+}
+
+const SCENES: &[Scene] = &[
+    ("sample", sample),
+    ("write", |s| {
+        sample(s);
+        s.mode = Mode::Write;
+    }),
+    ("split", |s| {
+        sample(s);
+        s.mode = Mode::Split;
+    }),
+    ("read", |s| {
+        sample(s);
+        s.mode = Mode::Read;
+    }),
+    ("unsaved", |s| {
+        sample(s);
+        s.doc.edit.text.push_str("\nAn unsaved line.\n");
+        s.doc.sync();
+        s.pending = Some(app::Then::Close);
+    }),
+    ("conflict", |s| {
+        sample(s);
+        s.conflict = true;
+    }),
+    ("outline", |s| {
+        writing(s);
+        s.settings.outline = true;
+    }),
+    ("focus", |s| {
+        writing(s);
+        s.settings.focus = true;
+    }),
+    ("focus-write", |s| {
+        writing(s);
+        s.settings.focus = true;
+        s.mode = Mode::Write;
+    }),
+    ("zoom", |s| {
+        sample(s);
+        s.settings.zoom = 1.25;
+        s.settings.width = session::Width::Narrow;
+    }),
+    ("view-menu", |s| {
+        sample(s);
+        s.popup = Some(app::Popup::View);
+    }),
+    ("file-menu", |s| {
+        sample(s);
+        s.popup = Some(app::Popup::File);
+    }),
+    ("find-options", |s| {
+        sample(s);
+        s.settings.whole_word = true;
+        s.find = Some(find::Find::new("ding", false));
+    }),
+];
+
 fn main() {
     // Matches the installed desktop entry, so the window groups under Ding's launcher icon.
     rune::set_app_id(APP_ID);
@@ -36,49 +112,31 @@ fn main() {
         _ => None,
     };
 
+    // Rune's tooling flags (--snap, --script…) mean a test run: it remembers nothing.
+    let session = session::Session::open(args.is_empty());
+    app(path, session).args(args).run();
+}
+
+/// Ding, opening `path` (or what `session` restores).
+fn app(path: Option<PathBuf>, session: session::Session) -> App<State> {
     let spec = AppSpec::<State> {
         min_size: Some((520.0, 360.0)),
-        scenes: &[
-            ("sample", |s| s.doc = doc::Document::with_text(None, SAMPLE.into())),
-            ("write", |s| {
-                s.doc = doc::Document::with_text(None, SAMPLE.into());
-                s.mode = Mode::Write;
-            }),
-            ("split", |s| {
-                s.doc = doc::Document::with_text(None, SAMPLE.into());
-                s.mode = Mode::Split;
-            }),
-            ("read", |s| {
-                s.doc = doc::Document::with_text(None, SAMPLE.into());
-                s.mode = Mode::Read;
-            }),
-            ("unsaved", |s| {
-                s.doc = doc::Document::with_text(None, SAMPLE.into());
-                s.doc.edit.text.push_str("\nAn unsaved line.\n");
-                s.doc.sync();
-                s.pending = Some(app::Then::Close);
-            }),
-        ],
+        scenes: SCENES,
         poll: Some(app::poll),
         setup: Some(|s, waker| s.pictures.start(waker)),
         ..AppSpec::without_init(APP_NAME, (1100.0, 720.0), view::view)
     };
-
-    // Rune's tooling flags (--snap, --script…) mean a test run: it remembers nothing.
-    let session = session::Session::open(args.is_empty());
     let size = session.size().unwrap_or(spec.size);
     let maximized = session.maximized();
     let state = State::new(path, session);
     let title = state.title();
     App::new_with(AppSpec { title: title.into(), size, ..spec }, move || state)
-        .args(args)
         .maximized(maximized)
         .on_close(app::on_close)
         // The header is the title bar; on X11 too, Rune draws the frame and caption buttons.
         .titlebar(Titlebar::new(view::HEADER_H).own_frame(true))
         .on_key_capture(app::on_key_capture)
         .on_close_request(app::on_close_request)
-        .run();
 }
 
 /// A plain path, or a `file://` URI as file managers pass through the desktop entry's `%U`.

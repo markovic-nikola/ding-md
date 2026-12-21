@@ -164,6 +164,24 @@ fn scan_line(line: &str, at: usize, fence_start: &mut Option<usize>, out: &mut V
     inline(&line[pos..], at + pos, out);
 }
 
+/// What isn't prose, for spell checking to skip: code, syntax, link targets and web addresses.
+pub fn unspelled(text: &str, marks: &[(Range<usize>, Mark)]) -> Vec<Range<usize>> {
+    let mut out: Vec<Range<usize>> = marks
+        .iter()
+        .filter(|(_, m)| matches!(m, Mark::Code | Mark::CodeBlock | Mark::Syntax | Mark::SyntaxLine | Mark::Image))
+        .map(|(r, _)| r.clone())
+        .collect();
+    let mut at = 0;
+    for word in text.split_inclusive(char::is_whitespace) {
+        let bare = word.trim_end();
+        if bare.contains("://") || bare.starts_with("www.") {
+            out.push(at..at + bare.len());
+        }
+        at += word.len();
+    }
+    out
+}
+
 /// A table's delimiter row, such as `| --- | :-: |`.
 fn is_table_delimiter(row: &str) -> bool {
     row.contains('-') && row.chars().all(|c| matches!(c, '|' | '-' | ':' | ' '))
@@ -324,6 +342,16 @@ mod tests {
         let text = "| A | B |\n| - | - |\n| 1 | 2 |\n";
         assert_eq!(marked(text, Mark::TableHead), vec!["| A | B |"]);
         assert!(marked("| just | a row |\n", Mark::TableHead).is_empty());
+    }
+
+    #[test]
+    fn code_links_and_addresses_go_unspelled() {
+        let text = "Teh `fn mian` [site](https://x.io/pg) or https://ex.am/ple ok";
+        let skipped: Vec<&str> = unspelled(text, &scan(text)).into_iter().map(|r| &text[r]).collect();
+        assert!(skipped.contains(&"fn mian"));
+        assert!(skipped.contains(&"](https://x.io/pg)"));
+        assert!(skipped.contains(&"https://ex.am/ple"));
+        assert!(!skipped.iter().any(|s| s.contains("Teh")), "prose is checked");
     }
 
     #[test]

@@ -27,6 +27,8 @@ pub struct Palette {
     /// Find matches, and the current one.
     pub match_other: Color,
     pub match_current: Color,
+    /// Text outside the paragraph being written, in focus mode.
+    pub dim: Color,
 }
 
 fn c(s: &str) -> Color {
@@ -46,6 +48,7 @@ pub fn palette(dark: bool) -> Palette {
             hover: c("#FFFFFF0D"),
             match_other: c("#D9A44133"),
             match_current: c("#D9A44180"),
+            dim: c("#E4E7EC47"),
         }
     } else {
         Palette {
@@ -59,14 +62,17 @@ pub fn palette(dark: bool) -> Palette {
             hover: c("#1B22300D"),
             match_other: c("#C8961F30"),
             match_current: c("#C8961F70"),
+            dim: c("#1B22304D"),
         }
     }
 }
 
 // ---- Type ----------------------------------------------------------------------------------
 
-/// The writing desk: IBM Plex Mono (bundled with Rune).
-pub const EDITOR: TextStyle = TextStyle::new(14.5, 400.0).mono().lh(25.0);
+/// The writing desk: IBM Plex Mono (bundled with Rune), at `zoom` times its size.
+pub fn editor(zoom: f32) -> TextStyle {
+    TextStyle::new(14.5 * zoom, 400.0).mono().lh(25.0 * zoom)
+}
 /// Window chrome: file name, modes.
 pub const CHROME: TextStyle = TextStyle::new(13.0, 500.0);
 /// The quietest text: word count, hints.
@@ -77,12 +83,18 @@ const PREVIEW_SCALE: f32 = 1.15;
 /// Heading levels 1–3 as (size, line height) before scaling; deeper levels use level 3.
 const HEADINGS: [(f32, f32); 3] = [(24.0, 32.0), (18.0, 26.0), (15.0, 22.0)];
 
-fn kit(p: &Palette) -> Kit {
-    let mut kit = Kit::from_palette(PaletteSeed { bg: p.paper, fg: p.ink, accent: p.brass })
-        .with_text_scale(PREVIEW_SCALE);
+/// The window's own controls, such as menus: their type doesn't zoom.
+pub fn chrome_kit(p: &Palette) -> Kit {
+    let mut kit = Kit::from_palette(PaletteSeed { bg: p.paper, fg: p.ink, accent: p.brass });
+    kit.c.border_muted = p.rule;
+    kit
+}
+
+/// The page at `zoom` times its size.
+fn kit(p: &Palette, zoom: f32) -> Kit {
+    let mut kit = chrome_kit(p).with_text_scale(PREVIEW_SCALE * zoom);
     // Code blocks sit on the same lifted paper as the app's bars, not a derived tint.
     kit.c.layer_01 = p.raised;
-    kit.c.border_muted = p.rule;
     kit
 }
 
@@ -92,15 +104,15 @@ fn heading(kit: &Kit, level: u8) -> TextStyle {
 }
 
 /// The printed page: Inter, generous leading, modest heading steps, brass links.
-pub fn markdown(p: &Palette) -> MarkdownStyle {
-    let kit = kit(p);
+pub fn markdown(p: &Palette, zoom: f32) -> MarkdownStyle {
+    let kit = kit(p, zoom);
     MarkdownStyle::from_kit(&kit)
         .heading_font(1, heading(&kit, 1))
         .heading_font(2, heading(&kit, 2))
         .heading_font(3, heading(&kit, 3))
-        .heading_margin(1, 0.0, 14.0)
-        .heading_margin(2, 28.0, 10.0)
-        .heading_margin(3, 20.0, 8.0)
+        .heading_margin(1, 0.0, 14.0 * zoom)
+        .heading_margin(2, 28.0 * zoom, 10.0 * zoom)
+        .heading_margin(3, 20.0 * zoom, 8.0 * zoom)
         .link(p.brass)
         .quote(p.brass, 2.0, 16.0, p.ink)
         .table(p.rule, p.paper)
@@ -122,8 +134,8 @@ impl Page {
     }
 }
 
-pub fn page(p: &Palette) -> Page {
-    let kit = kit(p);
+pub fn page(p: &Palette, zoom: f32) -> Page {
+    let kit = kit(p, zoom);
     let body = MarkdownStyle::from_kit(&kit).body_text_style();
     Page { body, headings: [1, 2, 3].map(|l| heading(&kit, l)), code_size: body.size * 0.9 }
 }
