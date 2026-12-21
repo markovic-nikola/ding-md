@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "A modern, minimal Markdown viewer and editor for Linux, built on Rune."
 license = "MIT"
+repository = "https://github.com/markovic-nikola/ding-md"
 
 [[bin]]
 name = "ding"

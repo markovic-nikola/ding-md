@@ -2,6 +2,24 @@
 
 A modern, minimal Markdown viewer and editor for Linux, built in Rust on [Rune](https://github.com/anomalyco/rune).
 
+![Ding in Live mode: the Markdown source shown as the finished page](assets/screenshots/live-light.png)
+
+Write, Live, Split and Read modes; an outline, focus mode and spell checking; autosave that never overwrites changes made elsewhere; export to HTML and PDF.
+
+| Dark | Split |
+| --- | --- |
+| ![Live mode in the dark theme](assets/screenshots/live-dark.png) | ![Split mode: source beside the preview](assets/screenshots/split.png) |
+
+## Download
+
+Each [release](https://github.com/markovic-nikola/ding-md/releases) has a `.deb` for Debian and Ubuntu, and a `.tar.gz` for other distributions, with `SHA256SUMS` to check them against.
+
+```sh
+sudo apt install ./ding-md_*_amd64.deb
+```
+
+The `.tar.gz` holds `usr/bin/ding` and its desktop entry and icon, laid out to copy under `/usr` or `~/.local`.
+
 ## Run
 
 ```sh
@@ -10,7 +28,7 @@ cargo run -- path/to/file.md
 
 Without a file it opens an empty, untitled document. The first build fetches Rune and the pinned toolchain (see `rust-toolchain.toml`), so it takes a few minutes.
 
-## Install
+## Install from source
 
 Packaging uses Rune's CLI. Install it once, at the Rune revision `Cargo.toml` pins:
 
@@ -121,6 +139,14 @@ cargo run -- --list-scenes
 
 Scenes are defined in `src/main.rs`: `sample` in the default Live mode, `write`, `split`, `read`, `unsaved`, `conflict`, `outline`, `focus`, `focus-write`, `zoom`, `view-menu`, `file-menu` and `find-options`.
 
+The README's screenshots come from these scenes at twice the size:
+
+```sh
+cargo run -- --snap assets/screenshots/live-light.png --scene sample --theme light --settle --scale 2
+cargo run -- --snap assets/screenshots/live-dark.png --scene sample --theme dark --settle --scale 2
+cargo run -- --snap assets/screenshots/split.png --scene split --theme light --settle --scale 2
+```
+
 ## Layout
 
 - `src/main.rs`: startup, command line (file, `--export`, `--version`), test scenes
@@ -143,6 +169,7 @@ Scenes are defined in `src/main.rs`: `sample` in the default Live mode, `write`,
 - `src/view.rs`: the UI
 - `src/flows.rs`: tests that run the whole app in-process, without a window
 - `assets/icon.svg`: the app icon
+- `assets/screenshots/`: the README's pictures, from the `sample` and `split` scenes
 - `scripts/install.sh`: per-user install from the bundler's output
 - `scripts/release.sh`: checks, bundles and tags a release
 - `CHANGELOG.md`: what changed in each release
@@ -150,3 +177,7 @@ Scenes are defined in `src/main.rs`: `sample` in the default Live mode, `write`,
 ## Updating Rune
 
 Rune is pre-release. Both Rune lines in `Cargo.toml` pin the same `rev`; bump them together, and match `rust-toolchain.toml` to the `rust-toolchain.toml` of Rune at that revision.
+
+## Licence
+
+Ding is released under the [MIT licence](LICENSE). It is built on [Rune](https://github.com/anomalyco/rune), whose bundled fonts, Inter and IBM Plex Mono, are under the SIL Open Font License.
