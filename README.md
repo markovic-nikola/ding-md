@@ -54,7 +54,7 @@ Name, app ID, icon, categories and file types live in one place: `[package.metad
 | Code / Link                 | Ctrl+E / Ctrl+K    |
 | Close                       | Ctrl+W, Ctrl+Q     |
 
-**Write** shows the Markdown source. **Live** shows it as the formatted page while you type: the syntax disappears, except on the line you're editing, and a toolbar adds or removes headings, emphasis, links, lists, quotes and code. **Split** puts the source beside the preview, and **Read** shows the preview alone.
+**Write** shows the Markdown source. **Live**, where Ding opens, shows it as the formatted page while you type: the syntax disappears, except on the line you're editing, and a toolbar adds or removes headings, emphasis, links, lists, quotes and code. **Split** puts the source beside the preview, and **Read** shows the preview alone.
 
 Closing, opening or starting a new file with unsaved changes asks whether to save first.
 
@@ -67,7 +67,7 @@ cargo run -- --snap out.png --scene sample --theme dark
 cargo run -- --list-scenes
 ```
 
-Scenes (`sample`, `write`, `live`, `read`, `unsaved`) are defined in `src/main.rs`.
+Scenes (`sample` in the default Live mode, then `write`, `split`, `read` and `unsaved`) are defined in `src/main.rs`.
 
 ## Layout
 

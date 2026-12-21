@@ -41,9 +41,9 @@ fn main() {
                 s.doc = doc::Document::with_text(None, SAMPLE.into());
                 s.mode = Mode::Write;
             }),
-            ("live", |s| {
+            ("split", |s| {
                 s.doc = doc::Document::with_text(None, SAMPLE.into());
-                s.mode = Mode::Live;
+                s.mode = Mode::Split;
             }),
             ("read", |s| {
                 s.doc = doc::Document::with_text(None, SAMPLE.into());

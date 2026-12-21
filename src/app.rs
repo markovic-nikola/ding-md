@@ -49,7 +49,7 @@ pub struct State {
 
 impl State {
     pub fn new(path: Option<PathBuf>) -> Self {
-        let mut s = State { doc: Document::empty(), mode: Mode::Split, pending: None, notice: None };
+        let mut s = State { doc: Document::empty(), mode: Mode::Live, pending: None, notice: None };
         if let Some(path) = path {
             s.load(&path);
         }
