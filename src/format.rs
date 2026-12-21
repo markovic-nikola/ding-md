@@ -4,7 +4,7 @@
 
 use std::ops::Range;
 
-use crate::marks::{self, Mark};
+use crate::marks::{self, Mark, Symbol};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Format {
@@ -68,6 +68,15 @@ pub fn active(text: &str, sel: (usize, usize), marks: &[(Range<usize>, Mark)], f
         Format::Quote => line.quoted,
         _ => line.prefix.is(format),
     }
+}
+
+/// Ticks or unticks the task box at byte `at`, the way a click on it does.
+pub fn toggle_task(marks: &[(Range<usize>, Mark)], at: usize) -> Option<Change> {
+    let (r, done) = marks.iter().find_map(|(r, m)| match m {
+        Mark::Symbol(Symbol::Task(done)) if r.contains(&at) => Some((r.clone(), *done)),
+        _ => None,
+    })?;
+    Some(Change { range: r.start + 1..r.start + 2, text: if done { " " } else { "x" }.into(), select: (0, 0) })
 }
 
 // ---- Inline ------------------------------------------------------------------------------------
@@ -357,6 +366,17 @@ mod tests {
         assert_eq!(run("> on|e", Format::Quote), "on|e");
         assert_eq!(run("let| x", Format::CodeBlock), "```\nlet| x\n```");
         assert_eq!(run("```\nlet| x\n```", Format::CodeBlock), "let| x");
+    }
+
+    #[test]
+    fn task_boxes_toggle_where_clicked() {
+        let text = "- [ ] todo\n- [x] done";
+        let m = marks::scan(text);
+        let c = toggle_task(&m, 3).unwrap();
+        assert_eq!((c.range, c.text.as_str()), (3..4, "x"));
+        let c = toggle_task(&m, 14).unwrap();
+        assert_eq!((c.range, c.text.as_str()), (14..15, " "));
+        assert!(toggle_task(&m, 8).is_none());
     }
 
     #[test]

@@ -17,6 +17,8 @@ pub struct Dressing {
     pub conceal: Vec<Range<usize>>,
     pub replace: Vec<(Range<usize>, &'static str)>,
     pub strikes: Vec<(usize, usize, Option<Color>)>,
+    /// Each image's markup, and whether its line is being edited.
+    pub images: Vec<(Range<usize>, bool)>,
 }
 
 /// `caret` is the selection while the field has focus; its lines show their syntax.
@@ -65,6 +67,8 @@ pub fn dress(text: &str, marks: &[(Range<usize>, Mark)], caret: Option<Range<usi
             Mark::Code => d.spans.push(Span::new(r.start, r.end).mono().size(page.code_size).bg(p.raised, 3.0)),
             Mark::Link => d.spans.push(Span::new(r.start, r.end).color(p.brass)),
             Mark::Mono => d.spans.push(Span::new(r.start, r.end).mono().size(page.code_size)),
+            Mark::TableHead => d.spans.push(Span::new(r.start, r.end).bold()),
+            Mark::Image => d.images.push((r.clone(), touches(&r))),
             Mark::CodeBlock => {}
         }
     }
@@ -88,6 +92,13 @@ fn with_line_break(text: &str, r: Range<usize>) -> Range<usize> {
     } else {
         r
     }
+}
+
+/// What to hide of an image's markup while its picture shows: alone on its line, the line break
+/// before it too, so the picture takes the line's place.
+pub fn image_markup(text: &str, r: Range<usize>) -> Range<usize> {
+    let ends_line = text[r.end..].is_empty() || text[r.end..].starts_with('\n');
+    if r.start > 0 && text[..r.start].ends_with('\n') && ends_line { r.start - 1..r.end } else { r }
 }
 
 #[cfg(test)]

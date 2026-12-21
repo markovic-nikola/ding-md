@@ -52,11 +52,20 @@ Name, app ID, icon, categories and file types live in one place: `[package.metad
 | Bold / Italic               | Ctrl+B / Ctrl+I    |
 | Strikethrough               | Ctrl+Shift+X       |
 | Code / Link                 | Ctrl+E / Ctrl+K    |
+| Find / Find and replace     | Ctrl+F / Ctrl+H    |
+| Next / previous match       | Ctrl+G / Ctrl+Shift+G |
+| Close the find bar          | Esc                |
 | Close                       | Ctrl+W, Ctrl+Q     |
 
 **Write** shows the Markdown source. **Live**, where Ding opens, shows it as the formatted page while you type: the syntax disappears, except on the line you're editing, and a toolbar adds or removes headings, emphasis, links, lists, quotes and code. **Split** puts the source beside the preview, and **Read** shows the preview alone.
 
-Closing, opening or starting a new file with unsaved changes asks whether to save first.
+In Live, clicking a task's circle ticks it off, table header rows are bold, and images from local files show under their line, fitted to the text column (web images stay as their alt text). Relative image paths are read from the document's folder.
+
+Find matches text regardless of case and highlights every match; Return in the find field goes to the next one, and Replace all is one edit, so one undo brings everything back.
+
+A file with a name saves itself a second after you stop typing, and again before Ding opens another file or closes. An untitled document can't, so closing, opening or starting a new file then asks whether to save first; so does any change Ding couldn't write.
+
+Drop a Markdown file on the window to open it. Ding reopens the last file, mode and window size when started without a file; they are kept in `~/.config/md.ding.Ding/prefs.json`.
 
 ## Check the UI headlessly
 
@@ -72,7 +81,10 @@ Scenes (`sample` in the default Live mode, then `write`, `split`, `read` and `un
 ## Layout
 
 - `src/main.rs`: startup, command-line file argument, test scenes
-- `src/app.rs`: state, files, shortcuts, unsaved-changes guard
+- `src/app.rs`: state, files, shortcuts, autosave, unsaved-changes guard
+- `src/session.rs`: what Ding remembers between launches
+- `src/find.rs`: find and replace, and its bar
+- `src/pictures.rs`: loading the images Live mode shows
 - `src/doc.rs`: the document model (path, text, dirty state, derived marks and word count)
 - `src/marks.rs`: finds Markdown syntax and what it means, for both Write and Live
 - `src/live.rs`: Live mode, which hides the syntax and styles the words

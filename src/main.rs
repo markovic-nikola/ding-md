@@ -7,9 +7,12 @@
 
 mod app;
 mod doc;
+mod find;
 mod format;
 mod live;
 mod marks;
+mod pictures;
+mod session;
 mod theme;
 mod toolbar;
 mod view;
@@ -56,13 +59,21 @@ fn main() {
                 s.pending = Some(app::Then::Close);
             }),
         ],
+        poll: Some(app::poll),
+        setup: Some(|s, waker| s.pictures.start(waker)),
         ..AppSpec::without_init(APP_NAME, (1100.0, 720.0), view::view)
     };
 
-    let state = State::new(path);
+    // Rune's tooling flags (--snap, --script…) mean a test run: it remembers nothing.
+    let session = session::Session::open(args.is_empty());
+    let size = session.size().unwrap_or(spec.size);
+    let maximized = session.maximized();
+    let state = State::new(path, session);
     let title = state.title();
-    App::new_with(AppSpec { title: title.into(), ..spec }, move || state)
+    App::new_with(AppSpec { title: title.into(), size, ..spec }, move || state)
         .args(args)
+        .maximized(maximized)
+        .on_close(app::on_close)
         // The header is the title bar; on X11 too, Rune draws the frame and caption buttons.
         .titlebar(Titlebar::new(view::HEADER_H).own_frame(true))
         .on_key_capture(app::on_key_capture)

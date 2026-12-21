@@ -1,12 +1,12 @@
 //! The window: a header that is also the title bar, then the editor (as source or live), the
 //! preview, or both, and a quiet word count along the bottom.
 
-use rune::{Cx, El, ScrollSpec, Span, Tx, col, el, row, text, text_input};
+use rune::{Cx, El, ScrollSpec, Span, SurfaceFit, Tx, col, el, row, text, text_input};
 use rune::tok::motion;
 use rune_kit::Markdown;
 
 use crate::app::{Mode, State};
-use crate::live;
+use crate::{find, live};
 use crate::marks::Mark;
 use crate::theme::{self, CHROME, EDITOR, Palette, QUIET};
 use crate::toolbar::toolbar;
@@ -14,14 +14,24 @@ use crate::toolbar::toolbar;
 /// Comfortable reading measure for both panes.
 const MEASURE: f32 = 720.0;
 pub const HEADER_H: f32 = 48.0;
+/// The editor's scroll viewport, which find scrolls to bring a match into view.
+pub const EDITOR_PANE: &str = "editor-pane";
 const STATUS_H: f32 = 30.0;
 const PANE_PAD_X: f32 = 40.0;
 const PANE_PAD_TOP: f32 = 20.0;
 /// Each mode word sits in a fixed slot so the brass marker can slide between slots.
 const MODE_SLOT: f32 = 52.0;
 const MARKER_W: f32 = 14.0;
+/// Images in Live mode fit the text column and stay shorter than this.
+const PICTURE_MAX_W: f32 = MEASURE - 2.0 * PANE_PAD_X;
+const PICTURE_MAX_H: f32 = 420.0;
+const PICTURE_GAP: f32 = 8.0;
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
+    if !cx.is_maximized() {
+        // Kept for the next launch; the state can't change during `view`, so it's a cell.
+        s.session.window.set(Some(cx.window_size()));
+    }
     let dark = cx.system_dark();
     let p = theme::palette(dark);
     let insets = cx.chrome_insets();
@@ -55,8 +65,14 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else if let Some(notice) = &s.notice {
         root = root.child(notice_bar(notice, &p));
     }
+    if let Some(f) = &s.find {
+        root = root.child(find::bar(f, s, &p));
+    }
     root.child(col().key("body").w_full().grow(1.0).min_h(0.0).child(body))
         .child(status(s, &p))
+        // Dropping a Markdown file anywhere on the window opens it.
+        .accepts_files(crate::app::is_markdown)
+        .on_drop_files(|s: &mut State, paths, tx: &mut Tx| s.open_dropped(paths, tx))
 }
 
 // ---- Header --------------------------------------------------------------------------------
@@ -127,13 +143,31 @@ fn editor(s: &State, p: &Palette, live: bool) -> El {
     let field = if live {
         let page = theme::page(p);
         let caret = doc.edit.focused.then_some(doc.edit.anchor..doc.edit.focus);
-        let d = live::dress(&doc.text, &doc.marks, caret, &page, p);
-        text_input(&doc.edit, page.body)
+        let mut d = live::dress(&doc.text, &doc.marks, caret, &page, p);
+        // Each loaded image shows under its line; its markup hides unless the line is edited.
+        let mut pictures = Vec::new();
+        for (r, editing) in &d.images {
+            if let Some((image, [w, h])) = s.pictures.get(doc, &doc.text[r.clone()]) {
+                let scale = (PICTURE_MAX_W / w).min(PICTURE_MAX_H / h).min(1.0);
+                let (w, h) = (w * scale, h * scale);
+                let frame = el().size(w, h).radius(6.0).clip_rounded(6.0).pixels_fit(image.pixels(), SurfaceFit::Fit);
+                pictures.push((r.end, h + 2.0 * PICTURE_GAP, row().py(PICTURE_GAP).child(frame)));
+                if !editing {
+                    d.conceal.push(live::image_markup(&doc.text, r.clone()));
+                }
+            }
+        }
+        let mut field = text_input(&doc.edit, page.body)
             .label("Document")
             .spans(d.spans)
             .conceal(d.conceal)
             .replace_ranges(d.replace)
-            .strikes(d.strikes)
+            .strikes(d.strikes);
+        for (at, height, picture) in pictures {
+            field = field.line_widget(at, height, picture);
+        }
+        field
+            .on_input_press(|s: &mut State, press, tx: &mut Tx| s.press_in_editor(press.glyph_offset(), tx))
     } else {
         let spans: Vec<Span> = doc
             .marks
@@ -147,6 +181,7 @@ fn editor(s: &State, p: &Palette, live: bool) -> El {
         text_input(&doc.edit, EDITOR).label("Markdown source").spans(spans)
     };
     let field = field
+        .text_highlights(find::highlights(s, p))
         .key("editor")
         .placeholder("Start writing", p.graphite)
         .color(p.ink)
@@ -162,7 +197,7 @@ fn editor(s: &State, p: &Palette, live: bool) -> El {
         .on_input_change(|s: &mut State, tx: &mut Tx| s.after_edit(tx))
         .animate_edit_layout();
     // The field grows with its text; the pane scrolls it, as rune-kit's TextArea does.
-    col().key("editor-pane").w_full().h_full().scroll(ScrollSpec::default()).child(field)
+    col().key(EDITOR_PANE).w_full().h_full().scroll(ScrollSpec::default()).child(field)
 }
 
 fn preview(s: &State, p: &Palette) -> El {

@@ -24,6 +24,9 @@ pub struct Palette {
     pub selection: Color,
     /// Hover wash on quiet controls.
     pub hover: Color,
+    /// Find matches, and the current one.
+    pub match_other: Color,
+    pub match_current: Color,
 }
 
 fn c(s: &str) -> Color {
@@ -41,6 +44,8 @@ pub fn palette(dark: bool) -> Palette {
             brass: c("#D9A441"),
             selection: c("#D9A44138"),
             hover: c("#FFFFFF0D"),
+            match_other: c("#D9A44133"),
+            match_current: c("#D9A44180"),
         }
     } else {
         Palette {
@@ -52,6 +57,8 @@ pub fn palette(dark: bool) -> Palette {
             brass: c("#A87916"),
             selection: c("#C8961F33"),
             hover: c("#1B22300D"),
+            match_other: c("#C8961F30"),
+            match_current: c("#C8961F70"),
         }
     }
 }

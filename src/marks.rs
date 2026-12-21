@@ -28,6 +28,10 @@ pub enum Mark {
     CodeBlock,
     /// A line of a code block or table, drawn in monospace by Live mode.
     Mono,
+    /// A table's header row: the row above its delimiter row.
+    TableHead,
+    /// A whole image, `![alt](source)`.
+    Image,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -55,8 +59,19 @@ pub fn scan(text: &str) -> Vec<(Range<usize>, Mark)> {
     let mut out = Vec::new();
     let mut fence_start = None;
     let mut start = 0;
+    // The last line, while it was a table row: the header, if a delimiter row follows.
+    let mut table_row: Option<Range<usize>> = None;
     for line in text.split_inclusive('\n') {
         let body = line.trim_end_matches(['\n', '\r']);
+        let rest = body.trim_start();
+        let in_table = fence_start.is_none() && rest.starts_with('|');
+        if in_table
+            && is_table_delimiter(rest)
+            && let Some(head) = table_row.take()
+        {
+            out.push((head, Mark::TableHead));
+        }
+        table_row = (in_table && !is_table_delimiter(rest)).then(|| start..start + body.len());
         scan_line(body, start, &mut fence_start, &mut out);
         start += line.len();
     }
@@ -108,7 +123,7 @@ fn scan_line(line: &str, at: usize, fence_start: &mut Option<usize>, out: &mut V
 
     // Table rows: monospace so columns line up; the delimiter row is all syntax.
     if rest.starts_with('|') {
-        if rest.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ')) {
+        if is_table_delimiter(rest) {
             out.push((whole, Mark::SyntaxLine));
             return;
         }
@@ -147,6 +162,11 @@ fn scan_line(line: &str, at: usize, fence_start: &mut Option<usize>, out: &mut V
         pos += step;
     }
     inline(&line[pos..], at + pos, out);
+}
+
+/// A table's delimiter row, such as `| --- | :-: |`.
+fn is_table_delimiter(row: &str) -> bool {
+    row.contains('-') && row.chars().all(|c| matches!(c, '|' | '-' | ':' | ' '))
 }
 
 /// `- `, `* `, `+ ` → (2, false); `1. `, `1) ` → (the marker's length with its space, true).
@@ -212,6 +232,9 @@ fn inline(s: &str, at: usize, out: &mut Vec<(Range<usize>, Mark)>) {
             b'[' | b'!' if c == b'[' || b.get(i + 1) == Some(&b'[') => {
                 let open = if c == b'!' { 2 } else { 1 };
                 link_end(s, i + open).map(|(text_end, end)| {
+                    if c == b'!' {
+                        out.push((at + i..at + end, Mark::Image));
+                    }
                     out.push((at + i..at + i + open, Mark::Syntax));
                     out.push((at + i + open..at + text_end, Mark::Link));
                     inline(&s[i + open..text_end], at + i + open, out);
@@ -294,6 +317,13 @@ mod tests {
         assert_eq!(marked("> - [x] done", Mark::Symbol(Symbol::Task(true))), vec!["[x] "]);
         assert_eq!(marked("- item", Mark::Symbol(Symbol::Bullet)), vec!["- "]);
         assert_eq!(marked("12. twelve", Mark::Symbol(Symbol::Keep)), vec!["12. "]);
+    }
+
+    #[test]
+    fn table_header_is_the_row_above_the_delimiter() {
+        let text = "| A | B |\n| - | - |\n| 1 | 2 |\n";
+        assert_eq!(marked(text, Mark::TableHead), vec!["| A | B |"]);
+        assert!(marked("| just | a row |\n", Mark::TableHead).is_empty());
     }
 
     #[test]
