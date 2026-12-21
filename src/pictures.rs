@@ -67,7 +67,17 @@ impl Pictures {
 /// The local file `![alt](source "title")` names, relative to the document's folder.
 fn resolve(doc: Option<&Path>, markup: &str) -> Option<PathBuf> {
     let inner = &markup[markup.find("](")? + 2..markup.rfind(')')?];
-    let source = inner.split_whitespace().next()?.trim_start_matches('<').trim_end_matches('>');
+    // `<…>` holds a source with spaces; otherwise it ends at the first space (a title follows).
+    let source = match inner.strip_prefix('<') {
+        Some(rest) => &rest[..rest.find('>')?],
+        None => inner.split_whitespace().next()?,
+    };
+    local_file(doc, source)
+}
+
+/// The file an image source names, for a document at `doc`: relative sources sit beside it.
+/// None for web addresses and inline data.
+pub fn local_file(doc: Option<&Path>, source: &str) -> Option<PathBuf> {
     let source = source.strip_prefix("file://").unwrap_or(source);
     if source.contains("://") || source.starts_with("data:") {
         return None;
@@ -90,5 +100,6 @@ mod tests {
         assert_eq!(resolve(doc, "![a](/abs/cat.png \"A cat\")"), Some(PathBuf::from("/abs/cat.png")));
         assert_eq!(resolve(None, "![a](cat.png)"), Some(PathBuf::from("cat.png")));
         assert_eq!(resolve(doc, "![a](https://example.com/cat.png)"), None);
+        assert_eq!(resolve(doc, "![a](<images/my cat.png> \"A cat\")"), Some(PathBuf::from("/notes/images/my cat.png")));
     }
 }

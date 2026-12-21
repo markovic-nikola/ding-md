@@ -32,13 +32,20 @@ rune bundle
 sudo apt install ./target/bundle/ding-md_*.deb
 ```
 
-To make Ding the default app for Markdown files:
+Once installed, file managers list Ding under "Open With" for Markdown files. To have Ding open them on a double-click, choose **Open Markdown files with Ding** in the File menu; it shows only while another app is the default.
+
+Name, app ID, icon, categories and file types live in one place: `[package.metadata.rune.bundle]` in `Cargo.toml`. The bundler generates the desktop entry from it, and `build.rs` passes the name, ID and MIME types to the app.
+
+## Release
+
+The version lives in `Cargo.toml`, and each version has a section in [CHANGELOG.md](CHANGELOG.md); `ding --version` and the foot of the File menu show it. To release, raise the version, move the Unreleased notes under a heading for it, commit, then:
 
 ```sh
-xdg-mime default md.ding.Ding.desktop text/markdown
+scripts/release.sh
+scripts/release.sh --no-tag
 ```
 
-Name, app ID, icon, categories and file types live in one place: `[package.metadata.rune.bundle]` in `Cargo.toml`. The bundler generates the desktop entry from it, and `build.rs` passes the name and ID to the app.
+It refuses an uncommitted tree or a version without notes, runs the tests and clippy, and writes `dist/<version>/`: the `.tar.gz`, the `.deb`, `SHA256SUMS` and `NOTES.md`. Then it tags `v<version>` locally (`--no-tag` skips that, to try a release out). Pushing the tag is up to you.
 
 ## Use
 
@@ -92,6 +99,15 @@ Ding checks the open file every couple of seconds. If another program changed it
 
 An untitled document's text is kept as a draft while you type. If Ding stops without asking (a crash, a power cut), the next launch brings it back. Saving it or choosing Don't save removes the draft.
 
+**Export:** the File menu exports the document as a web page or a PDF, in Read mode's type and Ding's colours. The web page carries its local pictures inside it and follows the reader's light or dark setting; the PDF is A4 with numbered pages. Exports run in the background, and a notice offers to open the result. From a terminal, the extension picks the format:
+
+```sh
+ding notes.md --export notes.pdf
+ding notes.md --export notes.html
+```
+
+**Long documents:** in Split mode, a document over about 20 KB previews at the first pause in typing rather than on every key, so typing stays quick. To measure typing speed in each mode, run `cargo test --release big_document_timing -- --ignored --nocapture`.
+
 Drop a Markdown file on the window to open it (a picture goes into the document instead). Ding reopens the last file, mode, window size and view settings when started without a file. They are kept in `~/.config/md.ding.Ding/`, `prefs.json` beside `draft.md`.
 
 ## Check the UI headlessly
@@ -107,10 +123,13 @@ Scenes are defined in `src/main.rs`: `sample` in the default Live mode, `write`,
 
 ## Layout
 
-- `src/main.rs`: startup, command-line file argument, test scenes
+- `src/main.rs`: startup, command line (file, `--export`, `--version`), test scenes
 - `src/app.rs`: state, files, shortcuts, autosave, unsaved-changes guard
 - `src/session.rs`: what Ding remembers between launches: settings, recent files, the draft
 - `src/keys.rs`: shortcuts that menus also show, each defined once
+- `src/export.rs`: export to HTML and PDF, both from one HTML rendering
+- `src/preview.rs`: what the preview shows, holding still while you type in a long document
+- `src/desktop.rs`: whether Ding opens Markdown files by default, and making it so
 - `src/find.rs`: find and replace, and its bar
 - `src/outline.rs`: the outline sidebar
 - `src/pictures.rs`: loading the images Live mode shows
@@ -125,6 +144,8 @@ Scenes are defined in `src/main.rs`: `sample` in the default Live mode, `write`,
 - `src/flows.rs`: tests that run the whole app in-process, without a window
 - `assets/icon.svg`: the app icon
 - `scripts/install.sh`: per-user install from the bundler's output
+- `scripts/release.sh`: checks, bundles and tags a release
+- `CHANGELOG.md`: what changed in each release
 
 ## Updating Rune
 

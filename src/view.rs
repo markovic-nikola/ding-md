@@ -7,7 +7,8 @@ use rune::{Cx, El, Icon, ScrollSpec, Span, SurfaceFit, Tx, col, el, icon, row, t
 use rune::tok::motion;
 use rune_kit::{Kit, Markdown, Menu, MenuItem};
 
-use crate::app::{Mode, Popup, State, Then};
+use crate::export::Export;
+use crate::app::{APP_NAME, Mode, Popup, State, Then, VERSION};
 use crate::session::Width;
 use crate::{find, keys, live, marks, outline};
 use crate::marks::Mark;
@@ -24,7 +25,8 @@ const PANE_PAD_TOP: f32 = 20.0;
 const MODE_SLOT: f32 = 52.0;
 const MARKER_W: f32 = 14.0;
 /// Images in Live mode fit the text column and stay shorter than this.
-const PICTURE_MAX_H: f32 = 420.0;
+/// The tallest a picture shows, at 100% zoom; exports use it too.
+pub const PICTURE_MAX_H: f32 = 420.0;
 const PICTURE_GAP: f32 = 8.0;
 
 /// A pane's width: the chosen line width at the chosen zoom, plus its margins.
@@ -84,7 +86,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else if s.pending.is_some() {
         root = root.child(unsaved_bar(s, &p));
     } else if let Some(notice) = &s.notice {
-        root = root.child(notice_bar(notice, &p));
+        root = root.child(notice_bar(s, notice, &p));
     }
     if let Some(f) = &s.find {
         root = root.child(find::bar(f, s, &p));
@@ -168,14 +170,31 @@ fn file_menu(s: &State, p: &Palette, kit: &Kit, layer: &mut Vec<El>) -> El {
                 .on_select_tx(move |s: &mut State, tx: &mut Tx| s.open_recent(path.clone(), tx)),
         );
     }
-    menu.separator()
+    menu = menu
+        .separator()
         .item(MenuItem::new("Open…").key("menu-open").shortcut(keys::OPEN.label()).on_select_tx(|s: &mut State, tx: &mut Tx| s.request(Then::Open, tx)))
         .item(MenuItem::new("New").key("menu-new").shortcut(keys::NEW.label()).on_select_tx(|s: &mut State, tx: &mut Tx| s.request(Then::New, tx)))
-        .build(kit, layer)
+        .separator();
+    for format in Export::ALL {
+        menu = menu.item(
+            MenuItem::new(format!("Export as {}…", format.name()))
+                .key(format!("export-{}", format.extension()))
+                .on_select_tx(move |s: &mut State, tx: &mut Tx| s.export(format, tx)),
+        );
+    }
+    if s.opens_markdown == Some(false) {
+        menu = menu.separator().item(
+            MenuItem::new(format!("Open Markdown files with {APP_NAME}"))
+                .key("make-default")
+                .description("When you double-click them")
+                .on_select(State::open_markdown_with_ding),
+        );
+    }
+    menu.separator().group_label(format!("{APP_NAME} {VERSION}")).build(kit, layer)
 }
 
 /// `dir` with the home folder shown as `~`.
-fn home_relative(dir: &Path) -> String {
+pub fn home_relative(dir: &Path) -> String {
     match std::env::home_dir().and_then(|home| dir.strip_prefix(home).ok().map(Path::to_path_buf)) {
         Some(rest) if rest.as_os_str().is_empty() => "~".into(),
         Some(rest) => format!("~/{}", rest.display()),
@@ -214,7 +233,15 @@ fn view_menu(s: &State, p: &Palette, kit: &Kit, layer: &mut Vec<El>) -> El {
                 .on_select(move |s: &mut State| s.set_width(width)),
         );
     }
-    menu.build(kit, layer)
+    if s.opens_markdown == Some(false) {
+        menu = menu.separator().item(
+            MenuItem::new(format!("Open Markdown files with {APP_NAME}"))
+                .key("make-default")
+                .description("When you double-click them")
+                .on_select(State::open_markdown_with_ding),
+        );
+    }
+    menu.separator().group_label(format!("{APP_NAME} {VERSION}")).build(kit, layer)
 }
 
 /// Write · Live · Split · Read as plain words; a short brass bar under the current one springs
@@ -278,12 +305,14 @@ fn editor(s: &State, p: &Palette, live: bool) -> El {
             }
         }
         d.spans.extend(focus_dimming(s, p));
+        // Spans go last: each of these calls maps every span through what's hidden, so setting
+        // them once, after the rest, halves the cost in a long document.
         let mut field = text_input(&doc.edit, page.body)
             .label("Document")
-            .spans(d.spans)
             .conceal(d.conceal)
             .replace_ranges(d.replace)
-            .strikes(d.strikes);
+            .strikes(d.strikes)
+            .spans(d.spans);
         for (at, height, picture) in pictures {
             field = field.line_widget(at, height, picture);
         }
@@ -348,11 +377,11 @@ fn preview(s: &State, p: &Palette) -> El {
         };
         text(hint).font(QUIET).color(p.graphite)
     } else {
-        let headings = outline::headings(&s.doc.text, &s.doc.marks);
-        Markdown::from_shared(s.doc.text.clone())
+        let (source, keys) = s.preview.source(&s.doc);
+        Markdown::from_shared(source)
             .key("preview")
             // Keyed by heading, so the outline can scroll to them.
-            .block_keys(headings.iter().enumerate().map(|(i, h)| (h.line.start, outline::preview_key(i))))
+            .block_keys(keys)
             .render(&theme::markdown(p, s.settings.zoom))
     };
     col()
@@ -431,15 +460,22 @@ fn conflict_bar(s: &State, p: &Palette) -> El {
         .child(bar_button(p, "conflict-mine", "Mine", true, State::keep_mine))
 }
 
-fn notice_bar(notice: &str, p: &Palette) -> El {
-    row()
+fn notice_bar(s: &State, notice: &str, p: &Palette) -> El {
+    let mut bar = row()
         .key("notice")
         .role("status")
         .w_full()
-        .px(20.0)
-        .py(12.0)
+        .pl(20.0)
+        .pr(12.0)
+        .py(8.0)
+        .gap(4.0)
+        .items_center()
         .fill(p.raised)
-        .child(text(notice).font(CHROME).color(p.ink).wrap())
+        .child(text(notice).font(CHROME).color(p.ink).wrap().grow(1.0));
+    if s.exported.is_some() {
+        bar = bar.child(bar_button(p, "notice-open", "Open", true, State::open_export));
+    }
+    bar.child(bar_button(p, "notice-dismiss", "OK", false, State::dismiss_notice))
 }
 
 // ---- Icons ---------------------------------------------------------------------------------

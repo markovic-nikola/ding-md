@@ -1,0 +1,33 @@
+# Changelog
+
+What changed in each release of Ding. `scripts/release.sh` takes the notes for a release from
+here, so every version in Cargo.toml needs a section before it ships.
+
+## Unreleased
+
+## 0.1.0 (2026-12-22)
+
+The first release.
+
+**Writing**
+- Four modes: Write (the Markdown source), Live (the source dressed as the page, syntax showing only on the line you're editing), Split (source beside a preview) and Read. Live is the default.
+- A formatting toolbar in Live mode: headings, bold, italic, strikethrough, code, links, lists, tasks, quotes and code blocks, each one undo.
+- Return carries lists and quotes on and ends them on an empty item. Tab and Shift+Tab move list items in and out a level, and move between table cells, lining the columns up.
+- Pasting a web address over words makes them a link. Pasted pictures are saved in an `images` folder beside the document; dropped picture files are copied there.
+- Find and replace, with match case and whole words.
+- Clickable task boxes, bold table headers and pictures shown in place.
+
+**Reading and focus**
+- An outline of the document's headings to jump between.
+- Focus mode, which fades everything but the paragraph you're writing.
+- Spell checking, zoom and three line widths.
+
+**Files**
+- Autosave a second after you stop typing, and crash drafts for untitled documents.
+- Changes made to the file elsewhere load by themselves; if you have unsaved edits too, Ding asks which version stays.
+- Recent files, drag and drop, and the last file, mode and window size remembered.
+- Export to HTML (pictures carried inside the page) and PDF, from the File menu or with `ding notes.md --export notes.pdf`.
+- Opens from file managers, and can make itself the app for Markdown files.
+
+**Speed**
+- Split mode's preview waits for a pause in typing in long documents, so typing stays quick.

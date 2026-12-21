@@ -2,22 +2,27 @@
 //! unsaved-changes guard.
 
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::Duration;
 
-use rune::{ClipboardContent, CloseResponse, FileDialogOptions, Key, KeyEvent, Tx, WakeKey};
+use rune::{ClipboardContent, CloseResponse, FileDialogOptions, Key, KeyEvent, Tx, WakeKey, Waker};
 
 use crate::doc::Document;
 use crate::find::{self, Find};
 use crate::pictures::Pictures;
+use crate::preview::Preview;
 use crate::outline;
 use crate::session::{Session, Settings, Width, ZOOMS};
 use crate::format::{self, Format};
+use crate::export::Export;
 use crate::format::Change;
 use crate::{keys, toolbar, typing};
 
 /// From `[package.metadata.rune.bundle]` in Cargo.toml, via build.rs.
 pub const APP_NAME: &str = env!("DING_APP_NAME");
 pub const APP_ID: &str = env!("DING_APP_ID");
+/// From Cargo.toml; CHANGELOG.md has a section for each.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const MD_EXTENSIONS: &[&str] = &["md", "markdown", "mdown", "mkd", "txt"];
 /// A named file saves itself (and an untitled one its draft) this long after the last edit.
 const AUTOSAVE_AFTER: Duration = Duration::from_secs(1);
@@ -85,6 +90,16 @@ pub struct State {
     pub popup: Option<Popup>,
     /// The document's images, for Live mode.
     pub pictures: Pictures,
+    /// What the preview pane shows; it waits for a pause while typing in a long document.
+    pub preview: Preview,
+    /// Wakes `poll` from other threads.
+    pub waker: Option<Waker>,
+    /// An export in progress: its result arrives here.
+    exporting: Option<Receiver<Result<PathBuf, String>>>,
+    /// The file the last export wrote, while its notice shows.
+    pub exported: Option<PathBuf>,
+    /// Whether Ding opens Markdown files by default, as of the File menu's last opening.
+    pub opens_markdown: Option<bool>,
 }
 
 impl State {
@@ -107,6 +122,11 @@ impl State {
             popup: None,
             session,
             pictures: Pictures::default(),
+            preview: Preview::default(),
+            waker: None,
+            exporting: None,
+            exported: None,
+            opens_markdown: None,
         };
         if let Some(path) = path {
             s.load(&path);
@@ -127,6 +147,9 @@ impl State {
         let was_dirty = self.doc.dirty();
         self.doc.sync();
         self.edited = true;
+        if self.mode == Mode::Split {
+            self.preview.edited(&self.doc);
+        }
         if self.doc.dirty() != was_dirty {
             tx.set_title(self.title());
         }
@@ -134,6 +157,7 @@ impl State {
 
     pub fn set_mode(&mut self, mode: Mode, tx: &mut Tx) {
         self.mode = mode;
+        self.preview.release();
         if mode != Mode::Read {
             tx.focus_when_shown("editor", false);
         }
@@ -239,6 +263,77 @@ impl State {
         }
     }
 
+    /// Asks where to export the document as `format`, then writes it there.
+    pub fn export(&mut self, format: Export, tx: &mut Tx) {
+        self.popup = None;
+        let options = FileDialogOptions {
+            title: format!("Export as {}", format.name()),
+            file_name: Some(format!("{}.{}", self.doc.stem(), format.extension())),
+            ..FileDialogOptions::default()
+        }
+        .filter(format.name(), &[format.extension()]);
+        tx.save_file(options, move |s: &mut State, result, _tx: &mut Tx| match result {
+            Ok(Some(path)) => s.export_to(format, path),
+            Ok(None) => {}
+            Err(err) => s.notice = Some(format!("Save dialog unavailable: {err}")),
+        });
+    }
+
+    /// Exports on another thread, so a long document doesn't hold the window up.
+    pub fn export_to(&mut self, format: Export, path: PathBuf) {
+        let (text, title, doc) = (self.doc.text.clone(), self.doc.stem(), self.doc.path.clone());
+        let (done, result) = mpsc::channel();
+        let waker = self.waker.clone();
+        std::thread::spawn(move || {
+            let written = format
+                .render(&text, &title, doc.as_deref())
+                .and_then(|bytes| std::fs::write(&path, bytes).map_err(|err| err.to_string()))
+                .map(|()| path);
+            let _ = done.send(written);
+            if let Some(wake) = waker {
+                wake();
+            }
+        });
+        self.exporting = Some(result);
+        self.exported = None;
+        self.notice = Some(format!("Exporting as {}…", format.name()));
+    }
+
+    /// From `poll`: true when an export finished.
+    fn follow_export(&mut self) -> bool {
+        let Some(result) = &self.exporting else { return false };
+        let outcome = match result.try_recv() {
+            Err(TryRecvError::Empty) => return false,
+            Ok(outcome) => outcome,
+            Err(TryRecvError::Disconnected) => Err("the export stopped unexpectedly".into()),
+        };
+        self.exporting = None;
+        match outcome {
+            Ok(path) => {
+                self.notice = Some(format!("Exported to {}", crate::view::home_relative(&path)));
+                self.exported = Some(path);
+            }
+            Err(err) => self.notice = Some(format!("Couldn't export: {err}")),
+        }
+        true
+    }
+
+    /// Opens what the last export wrote, in the app the system picks for it.
+    pub fn open_export(&mut self, tx: &mut Tx) {
+        if let Some(path) = self.exported.take()
+            && let Err(err) = tx.open_path(&path)
+        {
+            self.notice = Some(format!("Couldn't open {}: {err}", path.display()));
+            return;
+        }
+        self.notice = None;
+    }
+
+    pub fn dismiss_notice(&mut self, _tx: &mut Tx) {
+        self.notice = None;
+        self.exported = None;
+    }
+
     /// Applies a toolbar format to the selection as one undoable edit.
     pub fn format(&mut self, f: Format, tx: &mut Tx) {
         let doc = &self.doc;
@@ -287,6 +382,22 @@ impl State {
 
     pub fn toggle_popup(&mut self, popup: Popup) {
         self.popup = if self.popup == Some(popup) { None } else { Some(popup) };
+        if self.popup == Some(Popup::File) {
+            // Asked each time: another app may have taken Markdown over since.
+            self.opens_markdown = crate::desktop::is_default();
+        }
+    }
+
+    /// Makes Ding the app that opens Markdown files when they're double-clicked.
+    pub fn open_markdown_with_ding(&mut self) {
+        self.popup = None;
+        match crate::desktop::make_default() {
+            Ok(()) => {
+                self.opens_markdown = Some(true);
+                self.notice = Some(format!("Markdown files now open in {APP_NAME}."));
+            }
+            Err(err) => self.notice = Some(format!("Couldn't make {APP_NAME} the default for Markdown: {err}")),
+        }
     }
 
     /// Puts the caret at heading `i` of the outline and scrolls the editor and preview to it.
@@ -389,6 +500,7 @@ impl State {
         match Document::load(path) {
             Ok(doc) => {
                 self.doc = doc;
+                self.preview.release();
                 self.notice = None;
                 self.conflict = false;
                 self.session.add_recent(path);
@@ -424,6 +536,7 @@ impl State {
         match then {
             Then::New => {
                 self.doc = Document::empty();
+                self.preview.release();
                 self.notice = None;
                 self.conflict = false;
                 tx.set_title(self.title());
@@ -505,6 +618,7 @@ impl State {
     fn reload(&mut self, tx: &mut Tx) {
         match self.doc.reload() {
             Ok(()) => {
+                self.preview.release();
                 self.conflict = false;
                 tx.set_title(self.title());
             }
@@ -666,6 +780,8 @@ pub fn on_close(s: &mut State, tx: &mut Tx) {
 /// saves once it runs out.
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let mut changed = s.pictures.follow(&s.doc);
+    changed |= s.follow_export();
+    changed |= s.preview.follow(now, s.edited, tx);
     if now >= s.next_disk_check {
         s.next_disk_check = now + DISK_CHECK_EVERY.as_secs_f64();
         tx.wake_after_key(DISK_CHECK, DISK_CHECK_EVERY);

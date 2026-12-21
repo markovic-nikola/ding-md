@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use rune::{Env, Runtime};
 
-use crate::app::{State, Then};
+use crate::app::{Mode, State, Then};
 use crate::session::Session;
 
 /// A scratch folder, removed afterwards.
@@ -295,4 +295,88 @@ fn an_untitled_document_asks_to_be_saved_before_pasting_a_picture() {
     rt.update(|s, tx| assert!(s.paste(&rune::ClipboardContent::default().with_image(png), tx)));
     assert!(rt.state.doc.text.is_empty());
     assert!(rt.state.notice.as_deref().is_some_and(|n| n.starts_with("Save the document first")));
+}
+
+/// Not a check but a measurement: milliseconds per keystroke and per idle frame in each mode,
+/// in an 11,000-line document. `cargo test --release big_document_timing -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn big_document_timing() {
+    use std::time::Instant;
+    let dir = Scratch::new("big");
+    let section = "## Section\n\nSome **bold** and *italic* words with `code` and a [link](https://x.io).\n\n- [ ] a task\n- item two\n\n| A | B |\n|-|-|\n| 1 | 2 |\n\n";
+    let text = section.repeat(1000);
+    let path = dir.file("big.md", &text);
+    let per = |t: Instant, n: u32| t.elapsed().as_secs_f64() * 1000.0 / f64::from(n);
+    for (mode, label) in Mode::ALL {
+        let mut rt = start(Some(path.clone()), &dir);
+        rt.update(move |s, _| s.mode = mode);
+        rt.frame(0.0);
+        caret_at(&mut rt, text.len() / 2);
+        let n = 20;
+        let t = Instant::now();
+        for _ in 0..n {
+            rt.update(|s, tx| {
+                s.doc.edit.insert("x");
+                s.after_edit(tx);
+            });
+            rt.frame(1.0 / 60.0);
+        }
+        let typing = per(t, n);
+        let t = Instant::now();
+        for _ in 0..n {
+            rt.update(|_, _| {});
+            rt.frame(1.0 / 60.0);
+        }
+        eprintln!("{label:>5}: {typing:5.1} ms a keystroke, {:5.1} ms an idle frame", per(t, n));
+    }
+}
+
+#[test]
+fn a_long_document_previews_at_the_first_pause_in_typing() {
+    let dir = Scratch::new("pause");
+    let long = "Words in a paragraph.\n\n".repeat(crate::preview::PAUSE_ABOVE / 20);
+    let path = dir.file("long.md", &long);
+    let mut rt = start(Some(path), &dir);
+    rt.update(|s, tx| s.set_mode(Mode::Split, tx));
+    type_at_end(&mut rt, "x");
+    assert!(rt.state.preview.holding(), "held while typing");
+    wait(&mut rt, crate::preview::PAUSE.as_secs_f64() + 0.1);
+    assert!(!rt.state.preview.holding());
+    assert_eq!(rt.state.preview.source(&rt.state.doc).0, rt.state.doc.text, "caught up");
+
+    let short = dir.file("short.md", "Short.\n");
+    rt.update(|s, tx| s.open_dropped(&[short], tx));
+    rt.frame(0.0);
+    type_at_end(&mut rt, "x");
+    assert!(!rt.state.preview.holding(), "a short document previews every key");
+}
+
+#[test]
+fn exports_write_a_web_page_and_a_pdf() {
+    let dir = Scratch::new("export");
+    let path = dir.file("notes.md", "# Notes\n\n- [x] export works\n");
+    let mut rt = start(Some(path), &dir);
+    for format in crate::export::Export::ALL {
+        let out = dir.0.join(format!("out.{}", format.extension()));
+        rt.update(|s, _| s.export_to(format, out.clone()));
+        // Up to 30 seconds: the first PDF reads the system's fonts.
+        for _ in 0..3000 {
+            if !rt.state.notice.as_deref().is_some_and(|n| n.starts_with("Exporting")) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            rt.frame(0.01);
+        }
+        assert_eq!(rt.state.exported.as_deref(), Some(out.as_path()), "{:?}", rt.state.notice);
+        assert!(rt.state.notice.as_deref().is_some_and(|n| n.starts_with("Exported to")));
+        let bytes = std::fs::read(&out).unwrap();
+        match format {
+            crate::export::Export::Html => assert!(String::from_utf8(bytes).unwrap().contains("<h1>Notes</h1>")),
+            crate::export::Export::Pdf => assert!(bytes.starts_with(b"%PDF-")),
+        }
+        rt.click("notice-dismiss");
+        rt.frame(0.0);
+        assert!(rt.state.notice.is_none() && rt.state.exported.is_none());
+    }
 }

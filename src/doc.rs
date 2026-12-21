@@ -131,6 +131,11 @@ impl Document {
         Ok(())
     }
 
+    /// The file name without its extension: what exports are called.
+    pub fn stem(&self) -> String {
+        self.path.as_deref().and_then(Path::file_stem).map_or("Untitled".into(), |s| s.to_string_lossy().into_owned())
+    }
+
     pub fn name(&self) -> String {
         self.path
             .as_deref()

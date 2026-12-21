@@ -6,7 +6,9 @@
 #![forbid(unsafe_code)]
 
 mod app;
+mod desktop;
 mod doc;
+mod export;
 mod find;
 #[cfg(test)]
 mod flows;
@@ -16,13 +18,14 @@ mod live;
 mod marks;
 mod outline;
 mod pictures;
+mod preview;
 mod session;
 mod theme;
 mod toolbar;
 mod typing;
 mod view;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use rune::{App, AppSpec, Titlebar};
 
@@ -94,6 +97,8 @@ const SCENES: &[Scene] = &[
     ("file-menu", |s| {
         sample(s);
         s.popup = Some(app::Popup::File);
+        // As on a desktop where another app opens Markdown.
+        s.opens_markdown = Some(false);
     }),
     ("find-options", |s| {
         sample(s);
@@ -113,6 +118,16 @@ fn main() {
         _ => None,
     };
 
+    if args.iter().any(|a| a == "--version") {
+        println!("{APP_NAME} {}", app::VERSION);
+        return;
+    }
+
+    // `ding notes.md --export notes.pdf` writes the export and quits, without a window.
+    if let (Some(path), Some(i)) = (&path, args.iter().position(|a| a == "--export")) {
+        std::process::exit(export_and_quit(path, args.get(i + 1).map(PathBuf::from)));
+    }
+
     // Rune's tooling flags (--snap, --script…) mean a test run: it remembers nothing.
     let session = session::Session::open(args.is_empty());
     app(path, session).args(args).run();
@@ -124,7 +139,10 @@ fn app(path: Option<PathBuf>, session: session::Session) -> App<State> {
         min_size: Some((520.0, 360.0)),
         scenes: SCENES,
         poll: Some(app::poll),
-        setup: Some(|s, waker| s.pictures.start(waker)),
+        setup: Some(|s, waker| {
+            s.pictures.start(waker.clone());
+            s.waker = Some(waker);
+        }),
         ..AppSpec::without_init(APP_NAME, (1100.0, 720.0), view::view)
     };
     let size = session.size().unwrap_or(spec.size);
@@ -141,6 +159,35 @@ fn app(path: Option<PathBuf>, session: session::Session) -> App<State> {
 }
 
 /// A plain path, or a `file://` URI as file managers pass through the desktop entry's `%U`.
+/// Exports `path` to `out` (by its extension: .html or .pdf); the exit code says how it went.
+fn export_and_quit(path: &Path, out: Option<PathBuf>) -> i32 {
+    let formats = || export::Export::ALL.map(|f| format!(".{}", f.extension())).join(" or ");
+    let Some(out) = out else {
+        eprintln!("ding: --export needs a file to write, ending in {}", formats());
+        return 2;
+    };
+    let ext = out.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+    let Some(format) = export::Export::ALL.into_iter().find(|f| f.extension() == ext) else {
+        eprintln!("ding: can't export to {}: the name must end in {}", out.display(), formats());
+        return 2;
+    };
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(err) => {
+            eprintln!("ding: couldn't read {}: {err}", path.display());
+            return 1;
+        }
+    };
+    let title = path.file_stem().map_or("Untitled".into(), |s| s.to_string_lossy().into_owned());
+    match format.render(&text, &title, Some(path)).and_then(|bytes| std::fs::write(&out, bytes).map_err(|e| e.to_string())) {
+        Ok(()) => 0,
+        Err(err) => {
+            eprintln!("ding: couldn't export {}: {err}", path.display());
+            1
+        }
+    }
+}
+
 fn path_from_arg(arg: &str) -> PathBuf {
     let Some(rest) = arg.strip_prefix("file://") else {
         return PathBuf::from(arg);
