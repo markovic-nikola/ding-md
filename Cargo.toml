@@ -1,0 +1,16 @@
+[package]
+name = "ding-md"
+version = "0.1.0"
+edition = "2024"
+description = "A modern, minimal Markdown viewer and editor for Linux, built on Rune."
+license = "MIT"
+
+[[bin]]
+name = "ding"
+path = "src/main.rs"
+
+# Rune is pre-release: pin one `dev` revision and bump every Rune line together.
+# Its rust-toolchain.toml at this revision is mirrored in ours.
+[dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "215b9d60a1faf1cef9bcad95dd07430d36c35382", features = ["native-file-dialog"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "215b9d60a1faf1cef9bcad95dd07430d36c35382", default-features = false, features = ["markdown", "syntax"] }
