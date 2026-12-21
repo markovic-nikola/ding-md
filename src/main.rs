@@ -19,6 +19,7 @@ mod pictures;
 mod session;
 mod theme;
 mod toolbar;
+mod typing;
 mod view;
 
 use std::path::PathBuf;

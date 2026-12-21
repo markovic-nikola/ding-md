@@ -42,28 +42,40 @@ Name, app ID, icon, categories and file types live in one place: `[package.metad
 
 ## Use
 
-| Action                              | Keys                     |
-| ----------------------------------- | ------------------------ |
-| New / Open                          | Ctrl+N / Ctrl+O          |
-| Recent files                        | Ctrl+R                   |
-| Save / Save as                      | Ctrl+S / Ctrl+Shift+S    |
-| Write / Live / Split / Read         | Ctrl+1 / 2 / 3 / 4       |
-| Bold / Italic                       | Ctrl+B / Ctrl+I          |
-| Strikethrough                       | Ctrl+Shift+X             |
-| Code / Link                         | Ctrl+E / Ctrl+K          |
-| Find / Find and replace             | Ctrl+F / Ctrl+H          |
-| Next / previous match               | Ctrl+G / Ctrl+Shift+G    |
-| Match case / whole words            | Alt+C / Alt+W (in find)  |
-| Close the find bar or a menu        | Esc                      |
-| Outline                             | Ctrl+Shift+L             |
-| Focus on the paragraph              | Ctrl+Shift+F             |
-| Check spelling                      | F7                       |
-| Bigger / smaller / actual size text | Ctrl+= / Ctrl+- / Ctrl+0 |
-| Close                               | Ctrl+W, Ctrl+Q           |
+| Action                               | Keys                     |
+| ------------------------------------ | ------------------------ |
+| New / Open                           | Ctrl+N / Ctrl+O          |
+| Recent files                         | Ctrl+R                   |
+| Save / Save as                       | Ctrl+S / Ctrl+Shift+S    |
+| Write / Live / Split / Read          | Ctrl+1 / 2 / 3 / 4       |
+| Bold / Italic                        | Ctrl+B / Ctrl+I          |
+| Strikethrough                        | Ctrl+Shift+X             |
+| Code / Link                          | Ctrl+E / Ctrl+K          |
+| Next table cell / list level in      | Tab                      |
+| Previous table cell / list level out | Shift+Tab                |
+| A plain new line in a list           | Shift+Return             |
+| Find / Find and replace              | Ctrl+F / Ctrl+H          |
+| Next / previous match                | Ctrl+G / Ctrl+Shift+G    |
+| Match case / whole words             | Alt+C / Alt+W (in find)  |
+| Close the find bar or a menu         | Esc                      |
+| Outline                              | Ctrl+Shift+L             |
+| Focus on the paragraph               | Ctrl+Shift+F             |
+| Check spelling                       | F7                       |
+| Bigger / smaller / actual size text  | Ctrl+= / Ctrl+- / Ctrl+0 |
+| Close                                | Ctrl+W, Ctrl+Q           |
 
 **Write** shows the Markdown source. **Live**, where Ding opens, shows it as the formatted page while you type: the syntax disappears, except on the line you're editing, and a toolbar adds or removes headings, emphasis, links, lists, quotes and code. **Split** puts the source beside the preview, and **Read** shows the preview alone.
 
 In Live, clicking a task's circle ticks it off, table header rows are bold, and images from local files show under their line, fitted to the text column (web images stay as their alt text). Relative image paths are read from the document's folder.
+
+While you write:
+
+- Return in a list starts the next item: the next number, or an unticked box after a task. Return on an empty item ends the list, stepping a nested item out a level first. Quotes carry on the same way.
+- Tab and Shift+Tab move list items in and out a level. In a table they move to the next or previous cell, line the columns up as they go, and Tab after the last cell adds a row.
+- Pasting a web address over selected words makes them a link.
+- Pasting a picture (a screenshot, say) saves it in an `images` folder beside the document and puts it in. Dropping or pasting picture files does the same, copying them into `images` unless they're already in the document's folder. An untitled document links dropped files where they are, and asks to be saved before taking a pasted picture.
+
+Each of these is one edit, so one undo takes it back.
 
 Find highlights every match, ignoring case unless **Aa** is on; **W** keeps to whole words. Return in the find field goes to the next match, and Replace all is one edit, so one undo brings everything back.
 
@@ -80,7 +92,7 @@ Ding checks the open file every couple of seconds. If another program changed it
 
 An untitled document's text is kept as a draft while you type. If Ding stops without asking (a crash, a power cut), the next launch brings it back. Saving it or choosing Don't save removes the draft.
 
-Drop a Markdown file on the window to open it. Ding reopens the last file, mode, window size and view settings when started without a file. They are kept in `~/.config/md.ding.Ding/`, `prefs.json` beside `draft.md`.
+Drop a Markdown file on the window to open it (a picture goes into the document instead). Ding reopens the last file, mode, window size and view settings when started without a file. They are kept in `~/.config/md.ding.Ding/`, `prefs.json` beside `draft.md`.
 
 ## Check the UI headlessly
 
@@ -106,6 +118,7 @@ Scenes are defined in `src/main.rs`: `sample` in the default Live mode, `write`,
 - `src/marks.rs`: finds Markdown syntax and what it means, for both Write and Live
 - `src/live.rs`: Live mode, which hides the syntax and styles the words
 - `src/format.rs`: formatting commands, each one undoable edit
+- `src/typing.rs`: help while typing: lists, Tab in tables, pasted links and pictures
 - `src/toolbar.rs`: Live mode's toolbar and the formatting shortcuts
 - `src/theme.rs`: the palette and type, the single source for every colour and size
 - `src/view.rs`: the UI

@@ -221,3 +221,78 @@ fn view_settings_come_back_next_time() {
     let o = rt.state.settings;
     assert_eq!((o.zoom, o.width, o.focus), (1.25, crate::session::Width::Wide, true));
 }
+
+/// Focuses the editor with the caret at `at`.
+fn caret_at(rt: &mut Runtime<State>, at: usize) {
+    rt.update(move |s, tx| {
+        s.doc.edit.set_caret(at);
+        tx.focus("editor", false);
+    });
+    rt.frame(0.0);
+}
+
+fn press(rt: &mut Runtime<State>, key: rune::Key, shift: bool) {
+    let mut ev = rune::KeyEvent::from(key);
+    ev.mods.shift = shift;
+    rt.key(ev);
+    rt.frame(0.0);
+}
+
+#[test]
+fn return_and_tab_help_with_lists_and_tables() {
+    let dir = Scratch::new("typing");
+    let path = dir.file("doc.md", "- milk\n\n| A | B |\n|-|-|\n| 1 | 2 |\n");
+    let mut rt = start(Some(path), &dir);
+    caret_at(&mut rt, 6);
+    press(&mut rt, rune::Key::Enter, false);
+    assert!(rt.state.doc.text.starts_with("- milk\n- \n"), "{:?}", rt.state.doc.text);
+    press(&mut rt, rune::Key::Tab, false);
+    assert!(rt.state.doc.text.starts_with("- milk\n  - \n"), "{:?}", rt.state.doc.text);
+
+    let in_table = rt.state.doc.text.find("| 1").unwrap() + 2;
+    caret_at(&mut rt, in_table);
+    press(&mut rt, rune::Key::Tab, false);
+    assert!(rt.state.doc.text.ends_with("| A   | B   |\n| --- | --- |\n| 1   | 2   |\n"), "{:?}", rt.state.doc.text);
+    assert_eq!(rt.state.doc.edit.selected(), "2");
+}
+
+#[test]
+fn pasting_an_address_over_words_links_them() {
+    let dir = Scratch::new("link");
+    let path = dir.file("doc.md", "read the docs\n");
+    let mut rt = start(Some(path), &dir);
+    rt.update(|s, tx| {
+        s.doc.edit.set_selection(9, 13);
+        assert!(s.paste(&rune::ClipboardContent::new("https://ding.md"), tx));
+    });
+    assert_eq!(&*rt.state.doc.text, "read the [docs](https://ding.md)\n");
+    rt.update(|s, tx| assert!(!s.paste(&rune::ClipboardContent::new("plain words"), tx), "left to the editor"));
+}
+
+#[test]
+fn pasted_and_dropped_pictures_land_beside_the_document() {
+    let dir = Scratch::new("pictures");
+    let path = dir.file("doc.md", "Intro\n");
+    let outside = Scratch::new("pictures-outside");
+    let photo = outside.file("cat photo.jpg", "not really a jpeg");
+    let mut rt = start(Some(path), &dir);
+    caret_at(&mut rt, 5);
+    rt.update(|s, tx| s.open_dropped(std::slice::from_ref(&photo), tx));
+    assert_eq!(&*rt.state.doc.text, "Intro\n![cat photo](<images/cat photo.jpg>)\n");
+    assert!(dir.0.join("images/cat photo.jpg").is_file(), "copied in, so the folder travels whole");
+
+    let png = rune::ClipboardImage::from_rgba(1, 1, &[200, 150, 40, 255]).unwrap();
+    rt.update(|s, tx| assert!(s.paste(&rune::ClipboardContent::default().with_image(png), tx)));
+    assert!(rt.state.doc.text.contains("![pasted](images/pasted.png)"), "{:?}", rt.state.doc.text);
+    assert!(dir.0.join("images/pasted.png").is_file());
+}
+
+#[test]
+fn an_untitled_document_asks_to_be_saved_before_pasting_a_picture() {
+    let dir = Scratch::new("untitled-picture");
+    let mut rt = start(None, &dir);
+    let png = rune::ClipboardImage::from_rgba(1, 1, &[0, 0, 0, 255]).unwrap();
+    rt.update(|s, tx| assert!(s.paste(&rune::ClipboardContent::default().with_image(png), tx)));
+    assert!(rt.state.doc.text.is_empty());
+    assert!(rt.state.notice.as_deref().is_some_and(|n| n.starts_with("Save the document first")));
+}

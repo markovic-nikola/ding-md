@@ -135,7 +135,7 @@ fn target(text: &str, (a, b): (usize, usize)) -> (usize, usize) {
 // ---- Blocks ------------------------------------------------------------------------------------
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Prefix {
+pub(crate) enum Prefix {
     None,
     Heading(u8),
     Bullet,
@@ -153,15 +153,15 @@ impl Prefix {
 }
 
 /// A line as `lead` (indent and quote markers), a block `prefix`, and the words.
-struct Line {
-    lead: usize,
-    quoted: bool,
-    prefix: Prefix,
+pub(crate) struct Line {
+    pub lead: usize,
+    pub quoted: bool,
+    pub prefix: Prefix,
     /// Where the words start, after the prefix.
-    body: usize,
+    pub body: usize,
 }
 
-fn parse(line: &str) -> Line {
+pub(crate) fn parse(line: &str) -> Line {
     let mut lead = line.len() - line.trim_start().len();
     let mut quoted = false;
     while line[lead..].starts_with('>') {
@@ -264,7 +264,7 @@ fn code_block(text: &str, sel: (usize, usize), marks: &[(Range<usize>, Mark)]) -
 
 /// The whole lines from `a` to `b`, line breaks excluded; a selection ending at the start of
 /// a line leaves that line out.
-fn line_bounds(text: &str, a: usize, b: usize) -> Range<usize> {
+pub(crate) fn line_bounds(text: &str, a: usize, b: usize) -> Range<usize> {
     let b = if b > a && text[..b].ends_with('\n') { b - 1 } else { b };
     let start = text[..a].rfind('\n').map_or(0, |i| i + 1);
     let end = text[b..].find('\n').map_or(text.len(), |i| b + i);
@@ -273,7 +273,7 @@ fn line_bounds(text: &str, a: usize, b: usize) -> Range<usize> {
 
 /// Replaces `old` lines with `new` ones. A caret keeps its place in its words; a selection
 /// grows to cover the changed lines.
-fn replace_lines(range: Range<usize>, sel: (usize, usize), old: &[&str], new: &[String]) -> Change {
+pub(crate) fn replace_lines(range: Range<usize>, sel: (usize, usize), old: &[&str], new: &[String]) -> Change {
     let text = new.join("\n");
     let end = range.start + text.len();
     if sel.0 != sel.1 {

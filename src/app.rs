@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rune::{CloseResponse, FileDialogOptions, Key, KeyEvent, Tx, WakeKey};
+use rune::{ClipboardContent, CloseResponse, FileDialogOptions, Key, KeyEvent, Tx, WakeKey};
 
 use crate::doc::Document;
 use crate::find::{self, Find};
@@ -12,7 +12,8 @@ use crate::pictures::Pictures;
 use crate::outline;
 use crate::session::{Session, Settings, Width, ZOOMS};
 use crate::format::{self, Format};
-use crate::{keys, toolbar};
+use crate::format::Change;
+use crate::{keys, toolbar, typing};
 
 /// From `[package.metadata.rune.bundle]` in Cargo.toml, via build.rs.
 pub const APP_NAME: &str = env!("DING_APP_NAME");
@@ -146,6 +147,96 @@ impl State {
         edit.insert(text);
         (edit.anchor, edit.focus) = select;
         self.after_edit(tx);
+    }
+
+    fn apply(&mut self, c: Change, tx: &mut Tx) {
+        self.replace(c.range, &c.text, c.select, tx);
+    }
+
+    /// Return in the editor: carries a list or quote on. False leaves it to the editor.
+    fn type_return(&mut self, tx: &mut Tx) -> bool {
+        let Some(c) = typing::on_return(&self.doc.text, self.doc.edit.range()) else { return false };
+        self.apply(c, tx);
+        true
+    }
+
+    /// Tab in the editor: table cells, list levels. False leaves it to the editor.
+    fn type_tab(&mut self, back: bool, tx: &mut Tx) -> bool {
+        let Some(c) = typing::on_tab(&self.doc.text, self.doc.edit.range(), back) else { return false };
+        self.apply(c, tx);
+        true
+    }
+
+    /// A paste into the editor: an image or image files go in as pictures, and a web address
+    /// pasted over words links them. False leaves the paste to the editor.
+    pub fn paste(&mut self, content: &ClipboardContent, tx: &mut Tx) -> bool {
+        if let Some(image) = content.image() {
+            self.paste_image(image.png(), tx);
+            return true;
+        }
+        let images: Vec<PathBuf> = content.files().iter().filter(|p| typing::is_image(p)).cloned().collect();
+        if !images.is_empty() {
+            self.insert_images(&images, tx);
+            return true;
+        }
+        let pasted = content.url().unwrap_or(content.text());
+        let Some(c) = typing::link_paste(&self.doc.text, self.doc.edit.range(), pasted) else { return false };
+        self.apply(c, tx);
+        true
+    }
+
+    /// The folder pictures for this document go in: `images` beside it. None while untitled.
+    fn images_dir(&self) -> Option<PathBuf> {
+        Some(self.doc.path.as_deref()?.parent()?.join("images"))
+    }
+
+    /// Saves a pasted picture beside the document and puts it in.
+    fn paste_image(&mut self, png: &[u8], tx: &mut Tx) {
+        let Some(dir) = self.images_dir() else {
+            self.notice = Some("Save the document first: pasted pictures are saved in a folder beside it.".into());
+            return;
+        };
+        let path = typing::free_name(&dir, "pasted", "png");
+        match std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, png)) {
+            Ok(()) => self.insert_images(&[path], tx),
+            Err(err) => self.notice = Some(format!("Couldn't save the pasted picture: {err}")),
+        }
+    }
+
+    /// Puts pictures in at the caret, each on its own line. One already inside the document's
+    /// folder is linked where it is; others are copied into its `images` folder first, so the
+    /// document keeps working when the folder moves. An untitled document links them in place.
+    pub fn insert_images(&mut self, paths: &[PathBuf], tx: &mut Tx) {
+        let folder = self.doc.path.as_deref().and_then(Path::parent).map(Path::to_path_buf);
+        let mut lines = Vec::new();
+        for path in paths {
+            let path = std::path::absolute(path).unwrap_or_else(|_| path.clone());
+            let placed = match (&folder, self.images_dir()) {
+                (Some(folder), Some(images)) if !path.starts_with(folder) => {
+                    let stem = path.file_stem().map_or("image".into(), |s| s.to_string_lossy().into_owned());
+                    let ext = path.extension().map_or("png".into(), |e| e.to_string_lossy().into_owned());
+                    let copy = typing::free_name(&images, &stem, &ext);
+                    match std::fs::create_dir_all(&images).and_then(|()| std::fs::copy(&path, &copy)) {
+                        Ok(_) => copy,
+                        Err(err) => {
+                            self.notice = Some(format!("Couldn't copy {}: {err}", path.display()));
+                            continue;
+                        }
+                    }
+                }
+                _ => path,
+            };
+            let alt = placed.file_stem().map_or(String::new(), |s| s.to_string_lossy().into_owned());
+            lines.push(typing::image_markup(&alt, &typing::link_path(folder.as_deref(), &placed)));
+        }
+        if lines.is_empty() {
+            return;
+        }
+        let c = typing::insert_block(&self.doc.text, self.doc.edit.range(), &lines.join("\n"));
+        self.apply(c, tx);
+        if self.mode == Mode::Read {
+            self.set_mode(Mode::Live, tx);
+        }
     }
 
     /// Applies a toolbar format to the selection as one undoable edit.
@@ -308,9 +399,13 @@ impl State {
 
     // ---- Guarded actions -------------------------------------------------------------------
 
-    /// Opens the first Markdown file dropped on the window.
+    /// Files dropped on the window: pictures go in at the caret; otherwise the first Markdown
+    /// file opens.
     pub fn open_dropped(&mut self, paths: &[PathBuf], tx: &mut Tx) {
-        if let Some(path) = paths.iter().find(|p| is_markdown(p)) {
+        let images: Vec<PathBuf> = paths.iter().filter(|p| typing::is_image(p)).cloned().collect();
+        if !images.is_empty() {
+            self.insert_images(&images, tx);
+        } else if let Some(path) = paths.iter().find(|p| is_markdown(p)) {
             self.request(Then::OpenFile(path.clone()), tx);
         }
     }
@@ -455,6 +550,11 @@ impl State {
 
 // ---- Dialogs -------------------------------------------------------------------------------
 
+/// Whether `path` is something Ding takes when dropped: Markdown to open, or a picture.
+pub fn accepts_drop(path: &Path) -> bool {
+    is_markdown(path) || typing::is_image(path)
+}
+
 /// Whether `path` has one of the extensions Ding opens.
 pub fn is_markdown(path: &Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| MD_EXTENSIONS.iter().any(|m| m.eq_ignore_ascii_case(e)))
@@ -503,7 +603,13 @@ fn is_alt(ev: &KeyEvent, c: char) -> bool {
 /// Window-wide shortcuts; they run before the focused editor sees the key.
 pub fn on_key_capture(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let shift = ev.mods.shift;
-    if ev.key == Key::Escape && s.popup.is_some() {
+    let plain = !ev.mods.ctrl && !ev.mods.alt && !ev.mods.cmd;
+    let writing = s.doc.edit.focused && s.mode != Mode::Read;
+    if writing && plain && !shift && ev.key == Key::Enter {
+        return s.type_return(tx);
+    } else if writing && plain && ev.key == Key::Tab {
+        return s.type_tab(shift, tx);
+    } else if ev.key == Key::Escape && s.popup.is_some() {
         s.popup = None;
     } else if is_alt(ev, 'c') && s.find.is_some() {
         s.change_find(|o| o.match_case ^= true, tx);

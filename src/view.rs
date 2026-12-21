@@ -92,8 +92,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let root = root
         .child(col().key("body").w_full().grow(1.0).min_h(0.0).child(body))
         .child(status(s, &p))
-        // Dropping a Markdown file anywhere on the window opens it.
-        .accepts_files(crate::app::is_markdown)
+        // Dropping a Markdown file anywhere on the window opens it; a picture goes in.
+        .accepts_files(crate::app::accepts_drop)
         .on_drop_files(|s: &mut State, paths, tx: &mut Tx| s.open_dropped(paths, tx))
         // The editor's own menu offers Spellcheck too; it's the same setting.
         .on_spellcheck(s.settings.spellcheck, |s: &mut State, on, _| s.change(|o| o.spellcheck = on));
@@ -318,6 +318,7 @@ fn editor(s: &State, p: &Palette, live: bool) -> El {
         .px(PANE_PAD_X)
         .pt(PANE_PAD_TOP)
         .pb(48.0)
+        .on_input_paste(|s: &mut State, content, tx: &mut Tx| s.paste(content, tx))
         .on_edit(|s: &mut State| &mut s.doc.edit)
         .on_input_change(|s: &mut State, tx: &mut Tx| s.after_edit(tx))
         .animate_edit_layout();
