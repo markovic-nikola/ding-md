@@ -42,14 +42,19 @@ Name, app ID, icon, categories and file types live in one place: `[package.metad
 
 ## Use
 
-| Action               | Keys            |
-| -------------------- | --------------- |
-| New                  | Ctrl+N          |
-| Open                 | Ctrl+O          |
-| Save                 | Ctrl+S          |
-| Save as              | Ctrl+Shift+S    |
-| Write / Split / Read | Ctrl+1 / 2 / 3  |
-| Close                | Ctrl+W, Ctrl+Q  |
+| Action                      | Keys               |
+| --------------------------- | ------------------ |
+| New                         | Ctrl+N             |
+| Open                        | Ctrl+O             |
+| Save                        | Ctrl+S             |
+| Save as                     | Ctrl+Shift+S       |
+| Write / Live / Split / Read | Ctrl+1 / 2 / 3 / 4 |
+| Bold / Italic               | Ctrl+B / Ctrl+I    |
+| Strikethrough               | Ctrl+Shift+X       |
+| Code / Link                 | Ctrl+E / Ctrl+K    |
+| Close                       | Ctrl+W, Ctrl+Q     |
+
+**Write** shows the Markdown source. **Live** shows it as the formatted page while you type: the syntax disappears, except on the line you're editing, and a toolbar adds or removes headings, emphasis, links, lists, quotes and code. **Split** puts the source beside the preview, and **Read** shows the preview alone.
 
 Closing, opening or starting a new file with unsaved changes asks whether to save first.
 
@@ -62,14 +67,17 @@ cargo run -- --snap out.png --scene sample --theme dark
 cargo run -- --list-scenes
 ```
 
-Scenes (`sample`, `write`, `read`, `unsaved`) are defined in `src/main.rs`.
+Scenes (`sample`, `write`, `live`, `read`, `unsaved`) are defined in `src/main.rs`.
 
 ## Layout
 
 - `src/main.rs`: startup, command-line file argument, test scenes
 - `src/app.rs`: state, files, shortcuts, unsaved-changes guard
 - `src/doc.rs`: the document model (path, text, dirty state, derived marks and word count)
-- `src/marks.rs`: finds Markdown syntax so the editor can draw it in graphite
+- `src/marks.rs`: finds Markdown syntax and what it means, for both Write and Live
+- `src/live.rs`: Live mode, which hides the syntax and styles the words
+- `src/format.rs`: formatting commands, each one undoable edit
+- `src/toolbar.rs`: Live mode's toolbar and the formatting shortcuts
 - `src/theme.rs`: the palette and type, the single source for every colour and size
 - `src/view.rs`: the UI
 - `assets/icon.svg`: the app icon

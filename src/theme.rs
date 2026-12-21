@@ -67,19 +67,30 @@ pub const QUIET: TextStyle = TextStyle::new(11.5, 400.0);
 
 /// Preview type is Rune's Markdown at this multiple of its base size (about 15 pt body).
 const PREVIEW_SCALE: f32 = 1.15;
+/// Heading levels 1–3 as (size, line height) before scaling; deeper levels use level 3.
+const HEADINGS: [(f32, f32); 3] = [(24.0, 32.0), (18.0, 26.0), (15.0, 22.0)];
 
-/// The printed page: Inter, generous leading, modest heading steps, brass links.
-pub fn markdown(p: &Palette) -> MarkdownStyle {
+fn kit(p: &Palette) -> Kit {
     let mut kit = Kit::from_palette(PaletteSeed { bg: p.paper, fg: p.ink, accent: p.brass })
         .with_text_scale(PREVIEW_SCALE);
     // Code blocks sit on the same lifted paper as the app's bars, not a derived tint.
     kit.c.layer_01 = p.raised;
     kit.c.border_muted = p.rule;
-    let heading = |size: f32, lh: f32| TextStyle::new(kit.text_size(size), 600.0).lh(kit.text_size(lh));
+    kit
+}
+
+fn heading(kit: &Kit, level: u8) -> TextStyle {
+    let (size, lh) = HEADINGS[usize::from(level.clamp(1, 3)) - 1];
+    TextStyle::new(kit.text_size(size), 600.0).lh(kit.text_size(lh))
+}
+
+/// The printed page: Inter, generous leading, modest heading steps, brass links.
+pub fn markdown(p: &Palette) -> MarkdownStyle {
+    let kit = kit(p);
     MarkdownStyle::from_kit(&kit)
-        .heading_font(1, heading(24.0, 32.0))
-        .heading_font(2, heading(18.0, 26.0))
-        .heading_font(3, heading(15.0, 22.0))
+        .heading_font(1, heading(&kit, 1))
+        .heading_font(2, heading(&kit, 2))
+        .heading_font(3, heading(&kit, 3))
         .heading_margin(1, 0.0, 14.0)
         .heading_margin(2, 28.0, 10.0)
         .heading_margin(3, 20.0, 8.0)
@@ -88,4 +99,24 @@ pub fn markdown(p: &Palette) -> MarkdownStyle {
         .table(p.rule, p.paper)
         .table_outline(None)
         .table_flush_left(true)
+}
+
+/// Live mode's type: the preview's page, so text looks the same whichever way you read it.
+pub struct Page {
+    pub body: TextStyle,
+    headings: [TextStyle; 3],
+    /// Inline code and code blocks.
+    pub code_size: f32,
+}
+
+impl Page {
+    pub fn heading(&self, level: u8) -> TextStyle {
+        self.headings[usize::from(level.clamp(1, 3)) - 1]
+    }
+}
+
+pub fn page(p: &Palette) -> Page {
+    let kit = kit(p);
+    let body = MarkdownStyle::from_kit(&kit).body_text_style();
+    Page { body, headings: [1, 2, 3].map(|l| heading(&kit, l)), code_size: body.size * 0.9 }
 }

@@ -1,13 +1,15 @@
-//! The window: a header that is also the title bar, then the editor, the preview, or both,
-//! and a quiet word count along the bottom.
+//! The window: a header that is also the title bar, then the editor (as source or live), the
+//! preview, or both, and a quiet word count along the bottom.
 
 use rune::{Cx, El, ScrollSpec, Span, Tx, col, el, row, text, text_input};
 use rune::tok::motion;
 use rune_kit::Markdown;
 
 use crate::app::{Mode, State};
+use crate::live;
 use crate::marks::Mark;
 use crate::theme::{self, CHROME, EDITOR, Palette, QUIET};
+use crate::toolbar::toolbar;
 
 /// Comfortable reading measure for both panes.
 const MEASURE: f32 = 720.0;
@@ -25,12 +27,20 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let insets = cx.chrome_insets();
 
     let body = match s.mode {
-        Mode::Write => editor(s, &p),
+        Mode::Write => editor(s, &p, false),
+        Mode::Live => col()
+            .w_full()
+            .h_full()
+            .child(
+                // Sits on the text column, its first tool over the text's left edge.
+                row().w_full().max_w(MEASURE).self_center().px(PANE_PAD_X - 7.0).pt(6.0).child(toolbar(s, &p)),
+            )
+            .child(editor(s, &p, true).grow(1.0).min_h(0.0)),
         Mode::Read => preview(s, &p),
         Mode::Split => row()
             .w_full()
             .h_full()
-            .child(editor(s, &p).grow(1.0).min_w(0.0))
+            .child(editor(s, &p, false).grow(1.0).min_w(0.0))
             .child(el().w(1.0).h_full().fill(p.rule))
             .child(preview(s, &p).grow(1.0).min_w(0.0)),
     };
@@ -73,7 +83,7 @@ fn header(s: &State, p: &Palette, lead: f32, trail: f32) -> El {
         .child(modes(s, p))
 }
 
-/// Write · Split · Read as plain words; a short brass bar under the current one springs
+/// Write · Live · Split · Read as plain words; a short brass bar under the current one springs
 /// across when the mode changes.
 fn modes(s: &State, p: &Palette) -> El {
     let mut words = row().key("modes").role("tablist").label("View");
@@ -111,23 +121,36 @@ fn modes(s: &State, p: &Palette) -> El {
 
 // ---- Panes ---------------------------------------------------------------------------------
 
-fn editor(s: &State, p: &Palette) -> El {
-    let spans: Vec<Span> = s
-        .doc
-        .marks
-        .iter()
-        .map(|(r, mark)| match mark {
-            Mark::Syntax => Span::new(r.start, r.end).color(p.graphite),
-            Mark::Heading => Span::new(r.start, r.end).weight(600.0),
-        })
-        .collect();
-    let field = text_input(&s.doc.edit, EDITOR)
+/// The Markdown source: plain with syntax in graphite, or `live`, dressed as the page.
+fn editor(s: &State, p: &Palette, live: bool) -> El {
+    let doc = &s.doc;
+    let field = if live {
+        let page = theme::page(p);
+        let caret = doc.edit.focused.then_some(doc.edit.anchor..doc.edit.focus);
+        let d = live::dress(&doc.text, &doc.marks, caret, &page, p);
+        text_input(&doc.edit, page.body)
+            .label("Document")
+            .spans(d.spans)
+            .conceal(d.conceal)
+            .replace_ranges(d.replace)
+            .strikes(d.strikes)
+    } else {
+        let spans: Vec<Span> = doc
+            .marks
+            .iter()
+            .filter_map(|(r, mark)| match mark {
+                m if m.is_syntax() => Some(Span::new(r.start, r.end).color(p.graphite)),
+                Mark::Heading(_) => Some(Span::new(r.start, r.end).weight(600.0)),
+                _ => None,
+            })
+            .collect();
+        text_input(&doc.edit, EDITOR).label("Markdown source").spans(spans)
+    };
+    let field = field
         .key("editor")
-        .label("Markdown source")
         .placeholder("Start writing", p.graphite)
         .color(p.ink)
         .caret(p.brass, p.selection)
-        .spans(spans)
         .return_inserts_newline(true)
         .w_full()
         .max_w(MEASURE)
@@ -145,7 +168,7 @@ fn editor(s: &State, p: &Palette) -> El {
 fn preview(s: &State, p: &Palette) -> El {
     let content = if s.doc.text.trim().is_empty() {
         let hint = match s.mode {
-            Mode::Read => "This document is empty. Press Ctrl+1 to write.",
+            Mode::Read => "This document is empty. Press Ctrl+1 or Ctrl+2 to write.",
             _ => "The preview appears here as you write.",
         };
         text(hint).font(QUIET).color(p.graphite)

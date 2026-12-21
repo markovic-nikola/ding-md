@@ -17,7 +17,7 @@ A quiet place to **write** and *read* Markdown.
 | Open          | Ctrl+O         |
 | Save          | Ctrl+S         |
 | Save as       | Ctrl+Shift+S   |
-| Write / Split / Read | Ctrl+1 / 2 / 3 |
+| Change mode   | Ctrl+1 to 4    |
 
 ```rust
 fn main() {

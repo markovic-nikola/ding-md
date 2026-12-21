@@ -7,8 +7,11 @@
 
 mod app;
 mod doc;
+mod format;
+mod live;
 mod marks;
 mod theme;
+mod toolbar;
 mod view;
 
 use std::path::PathBuf;
@@ -37,6 +40,10 @@ fn main() {
             ("write", |s| {
                 s.doc = doc::Document::with_text(None, SAMPLE.into());
                 s.mode = Mode::Write;
+            }),
+            ("live", |s| {
+                s.doc = doc::Document::with_text(None, SAMPLE.into());
+                s.mode = Mode::Live;
             }),
             ("read", |s| {
                 s.doc = doc::Document::with_text(None, SAMPLE.into());

@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use rune::{CloseResponse, FileDialogOptions, KeyEvent, Tx};
 
 use crate::doc::Document;
+use crate::format::{self, Format};
+use crate::toolbar;
 
 /// From `[package.metadata.rune.bundle]` in Cargo.toml, via build.rs.
 pub const APP_NAME: &str = env!("DING_APP_NAME");
@@ -14,14 +16,18 @@ const MD_EXTENSIONS: &[&str] = &["md", "markdown", "mdown", "mkd", "txt"];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
+    /// The Markdown source, syntax in graphite.
     Write,
+    /// The source dressed as the page; syntax shows only on the lines being edited.
+    Live,
     Split,
     Read,
 }
 
 impl Mode {
-    pub const ALL: [(Mode, &'static str); 3] =
-        [(Mode::Write, "Write"), (Mode::Split, "Split"), (Mode::Read, "Read")];
+    /// In header order; Ctrl+1… picks them in this order too.
+    pub const ALL: [(Mode, &'static str); 4] =
+        [(Mode::Write, "Write"), (Mode::Live, "Live"), (Mode::Split, "Split"), (Mode::Read, "Read")];
 }
 
 /// What to do once unsaved changes are saved or discarded.
@@ -68,6 +74,18 @@ impl State {
         if mode != Mode::Read {
             tx.focus_when_shown("editor", false);
         }
+    }
+
+    /// Applies a toolbar format to the selection as one undoable edit.
+    pub fn format(&mut self, f: Format, tx: &mut Tx) {
+        let doc = &mut self.doc;
+        let c = format::apply(&doc.text, doc.edit.range(), &doc.marks, f);
+        // Set the ends directly: `set_selection` would snap them out of text Live mode hides.
+        (doc.edit.anchor, doc.edit.focus) = (c.range.start, c.range.end);
+        doc.edit.insert(&c.text);
+        (doc.edit.anchor, doc.edit.focus) = c.select;
+        self.after_edit(tx);
+        tx.focus_when_shown("editor", false);
     }
 
     fn load(&mut self, path: &Path) {
@@ -194,12 +212,10 @@ pub fn on_key_capture(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         s.request(Then::New, tx);
     } else if ev.is_command('w') || ev.is_command('q') {
         s.request(Then::Close, tx);
-    } else if ev.is_command('1') {
-        s.set_mode(Mode::Write, tx);
-    } else if ev.is_command('2') {
-        s.set_mode(Mode::Split, tx);
-    } else if ev.is_command('3') {
-        s.set_mode(Mode::Read, tx);
+    } else if let Some((_, &(mode, _))) = ('1'..).zip(&Mode::ALL).find(|(key, _)| ev.is_command(*key)) {
+        s.set_mode(mode, tx);
+    } else if let Some(f) = toolbar::shortcut(ev).filter(|_| s.mode != Mode::Read) {
+        s.format(f, tx);
     } else {
         return false;
     }
