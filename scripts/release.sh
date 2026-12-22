@@ -41,7 +41,11 @@ cargo clippy --quiet --all-targets -- -D warnings
 echo "Bundling…"
 rm -rf "$OUT"
 mkdir -p "$OUT"
-rune bundle --target-dir "${CARGO_TARGET_DIR:-$ROOT/target}" --out-dir "$OUT/bundle"
+# Ding's licence and the libraries' notices go inside the packages (usr/share/ding-md/) and
+# beside them.
+scripts/notices.py > "$OUT/THIRD_PARTY_LICENSES.md"
+rune bundle --target-dir "${CARGO_TARGET_DIR:-$ROOT/target}" --out-dir "$OUT/bundle" \
+    --resource "LICENSE:LICENSE" --resource "$OUT/THIRD_PARTY_LICENSES.md:THIRD_PARTY_LICENSES.md"
 mv "$OUT/bundle/ding-linux-$ARCH.tar.gz" "$OUT/ding-$VERSION-linux-$ARCH.tar.gz"
 mv "$OUT"/bundle/*.deb "$OUT/"
 rm -rf "$OUT/bundle"

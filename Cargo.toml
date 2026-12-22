@@ -46,6 +46,6 @@ id = "md.ding.Ding"
 icon = "assets/icon.svg"
 category = "Utility;TextEditor;"
 # The bundler writes this into the .deb as `Maintainer:` (on Linux that is its only use).
-copyright = "Nikola Markovic <markovic.nikola.kv@gmail.com>"
+copyright = "Nikola Markovic <markovic-nikola@users.noreply.github.com>"
 file_types = ["md:text/markdown::Editor", "markdown:text/markdown::Editor", "md:text/x-markdown::Editor"]
 formats = ["linux-dir", "tar-gz", "deb"]
