@@ -5,6 +5,8 @@ here, so every version in Cargo.toml needs a section before it ships.
 
 ## Unreleased
 
+## 0.2.1 (2026-12-22)
+
 - Ubuntu, Linux Mint and Debian can install Ding from its own apt repository, so `apt upgrade` and the Software Updater bring new versions.
 
 ## 0.2.0 (2026-12-22)
