@@ -16,8 +16,12 @@ runs:
       shell: bash
       run: rustup toolchain install
 
+    # One cache for CI and releases, saved only from main: a tag's run can read main's cache, but
+    # nothing can read a tag's, so saving one would only take up space.
     - uses: Swatinem/rust-cache@v2
       with:
+        shared-key: ding
+        save-if: ${{ github.ref == 'refs/heads/main' }}
         cache-on-failure: true
 
     - name: Find the pinned Rune revision
