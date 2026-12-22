@@ -5,6 +5,8 @@ here, so every version in Cargo.toml needs a section before it ships.
 
 ## Unreleased
 
+## 0.2.0 (2026-12-22)
+
 - Tab and Shift+Tab renumber numbered lists at the level an item leaves and the one it joins.
 - Words added to the dictionary from the editor's menu are kept between launches.
 - The outline works from the keyboard: arrow keys, Home and End move between headings, and Enter jumps to one.

@@ -6,7 +6,7 @@
 #
 # The version comes from Cargo.toml and the notes from its section in CHANGELOG.md; to cut a
 # new release, raise the version there and move the Unreleased notes under a heading for it.
-# The tag stays local: pushing it is up to you.
+# The tag stays local: pushing it makes GitHub Actions build and publish the release.
 set -eu
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
