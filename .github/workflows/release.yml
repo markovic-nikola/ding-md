@@ -1,5 +1,6 @@
 # A pushed tag v<version>: builds the release with scripts/release.sh (which checks the tag
-# matches Cargo.toml's version) and publishes it on GitHub with its notes from CHANGELOG.md.
+# matches Cargo.toml's version), publishes it on GitHub with its notes from CHANGELOG.md, and
+# adds its .deb to Ding's apt repository.
 name: Release
 
 on:
@@ -23,14 +24,17 @@ jobs:
       - uses: ./.github/actions/setup
 
       - name: Build the release
-        run: scripts/release.sh --no-tag
+        id: build
+        run: |
+          scripts/release.sh --no-tag
+          echo "dir=$(ls -d dist/*/)" >> "$GITHUB_OUTPUT"
 
       - name: Publish it
         env:
           GH_TOKEN: ${{ github.token }}
+          dir: ${{ steps.build.outputs.dir }}
         run: |
           set -euo pipefail
-          dir="$(ls -d dist/*/)"
           files=("$dir"*.tar.gz "$dir"*.deb "${dir}SHA256SUMS" "${dir}THIRD_PARTY_LICENSES.md")
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
@@ -38,3 +42,43 @@ jobs:
             gh release create "$GITHUB_REF_NAME" "${files[@]}" --verify-tag \
               --title "Ding ${GITHUB_REF_NAME#v}" --notes-file "${dir}NOTES.md"
           fi
+
+      # Ding's apt repository, which the README's Download section adds, so `apt upgrade` and the
+      # Software Updater offer new releases. GitHub Pages serves it from the gh-pages branch,
+      # rebuilt here as a single orphan commit: that branch shares main's object store, so a
+      # history of .debs would land on everyone who clones. The newest few packages stay, to pin
+      # or downgrade to. Signed with the APT_GPG_PRIVATE_KEY secret; without it this only warns.
+      - name: Publish the apt repository
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          dir: ${{ steps.build.outputs.dir }}
+          keep: "5"
+        run: |
+          set -euo pipefail
+          if [ -z "${GPG_PRIVATE_KEY:-}" ]; then
+            echo "::warning::APT_GPG_PRIVATE_KEY is not set, so the apt repository was not published"
+            exit 0
+          fi
+          printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --batch --quiet --import
+
+          # The packages published before, then this release's.
+          prev="$RUNNER_TEMP/prev" pool="$RUNNER_TEMP/pool" site="$RUNNER_TEMP/site"
+          mkdir -p "$prev" "$pool" "$site"
+          if git fetch -q --depth=1 origin gh-pages 2>/dev/null; then
+            git archive FETCH_HEAD pool | tar -x -C "$prev"
+          fi
+          find "$prev" -name '*.deb' -exec cp -f {} "$pool/" \;
+          cp -f "$dir"*.deb "$pool/"
+          mapfile -t debs < <(ls "$pool"/*.deb | sort -V | tail -n "$keep")
+
+          scripts/build-apt-repo.sh "$site" "${debs[@]}"
+          # Pages would otherwise run Jekyll over it.
+          touch "$site/.nojekyll"
+          cd "$site"
+          git init -q -b gh-pages
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -qm "Publish the apt repository for $GITHUB_REF_NAME"
+          git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" gh-pages

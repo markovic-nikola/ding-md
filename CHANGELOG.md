@@ -5,6 +5,8 @@ here, so every version in Cargo.toml needs a section before it ships.
 
 ## Unreleased
 
+- Ubuntu, Linux Mint and Debian can install Ding from its own apt repository, so `apt upgrade` and the Software Updater bring new versions.
+
 ## 0.2.0 (2026-12-22)
 
 - Tab and Shift+Tab renumber numbered lists at the level an item leaves and the one it joins.

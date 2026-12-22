@@ -14,7 +14,18 @@ Write, Live, Split and Read modes; an outline, focus mode and spell checking; au
 
 ## Download
 
-Each [release](https://github.com/markovic-nikola/ding-md/releases) has a `.deb` for Debian and Ubuntu, and a `.tar.gz` for other distributions, with `SHA256SUMS` to check them against.
+**On Ubuntu, Linux Mint and Debian**, add Ding's apt repository once, and `apt upgrade` and the Software Updater bring each new version along with the rest of the system:
+
+```sh
+sudo install -d -m 0755 /etc/apt/keyrings
+sudo wget -qO /etc/apt/keyrings/ding-md.asc https://markovic-nikola.github.io/ding-md/KEY.gpg
+echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/ding-md.asc] https://markovic-nikola.github.io/ding-md stable main" | sudo tee /etc/apt/sources.list.d/ding-md.list
+sudo apt update && sudo apt install ding-md
+```
+
+To remove it again: `sudo apt remove ding-md`, then delete those two files.
+
+Each [release](https://github.com/markovic-nikola/ding-md/releases) also has the `.deb` itself, and a `.tar.gz` for other distributions, with `SHA256SUMS` to check them against. A `.deb` installed by hand gets no updates; adding the repository afterwards upgrades it in place.
 
 ```sh
 sudo apt install ./ding-md_*_amd64.deb
@@ -70,6 +81,15 @@ It refuses an uncommitted tree or a version without notes, runs the tests and cl
 ```sh
 git push origin main v<version>
 ```
+
+The same workflow adds the `.deb` to the apt repository, served by GitHub Pages from the `gh-pages` branch; `scripts/build-apt-repo.sh` builds it, keeping the five newest packages. It is signed with a key kept in the repository secret `APT_GPG_PRIVATE_KEY`; without that secret the release still publishes, with a warning that the apt repository did not. To make the key, once, with no passphrase (CI signs unattended):
+
+```sh
+gpg --batch --passphrase '' --quick-gen-key "Ding apt repository <markovic-nikola@users.noreply.github.com>" rsa4096 sign never
+gpg --armor --export-secret-keys "Ding apt repository" | gh secret set APT_GPG_PRIVATE_KEY --repo markovic-nikola/ding-md
+```
+
+Keep a backup of that key: users trust it, and a new one means everyone adds the repository again. After the first release that publishes `gh-pages`, turn on GitHub Pages for it (Settings, Pages, deploy from the `gh-pages` branch, root).
 
 On every push to `main` and every pull request, CI runs the same script with `--no-tag`, so the tests, clippy and packaging all have to pass, and keeps the packages for two weeks as a download from the run. Both workflows share their setup, in `.github/actions/setup/`.
 
@@ -180,8 +200,9 @@ cargo run -- --snap assets/screenshots/split.png --scene split --theme light --s
 - `assets/screenshots/`: the README's pictures, from the `sample` and `split` scenes
 - `scripts/install.sh`: per-user install from the bundler's output
 - `scripts/release.sh`: checks, bundles and tags a release
+- `scripts/build-apt-repo.sh`: the signed apt repository a release publishes
 - `scripts/notices.py`: the licence notices of the libraries built into Ding
-- `.github/`: CI on every push, and the release built and published from a pushed tag
+- `.github/`: CI on every push, and the release and apt repository built and published from a pushed tag
 - `CHANGELOG.md`: what changed in each release
 
 ## Updating Rune
