@@ -1,0 +1,20 @@
+Architectures: amd64
+Codename: stable
+Components: main
+Date: Tue, 22 Dec 2026 02:42:34 +0000
+Description: Ding, a Markdown editor
+Label: Ding
+Origin: Ding
+Suite: stable
+MD5Sum:
+ 4de5dc96dddb1f69141719c547c99ac0             1130 main/binary-amd64/Packages
+ ecd61651297f85002ee020383457e4b3              608 main/binary-amd64/Packages.gz
+SHA1:
+ 6a79c88e333ac3fbc3030b3c758ce2aa8d49200d             1130 main/binary-amd64/Packages
+ f41d769ffdb18b2ef92ce493453e2fc749f46c99              608 main/binary-amd64/Packages.gz
+SHA256:
+ 21c5ff155faec9ebcca75cb7a819e78c39b3a4afdb4bd43800c95b5854cc1450             1130 main/binary-amd64/Packages
+ 6a1337f2591ae87704498c43419820c9d1080018ef9afe3b3be8931457d3a061              608 main/binary-amd64/Packages.gz
+SHA512:
+ 7247590ceee3f0b25ada49c40f5b52646d40e594894be330ae069e638ffa690272c03c3d08ab74fac2fbdf33a3cdb05156a0da160c22b9a8d1381f5bed839ef2             1130 main/binary-amd64/Packages
+ aa6ef90c32114a0379420b45fab2d42d8bd1290f5681d805b73956972c94886e40491651d6a127921164e3224f720edb9e905c1dbadcc72330ae502243482d2d              608 main/binary-amd64/Packages.gz
