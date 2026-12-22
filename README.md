@@ -56,11 +56,11 @@ scripts/install.sh
 scripts/install.sh --uninstall
 ```
 
-**As packages:** writes a `.deb`, a `.tar.gz` and a plain folder layout to `target/bundle/`.
+**As packages:** the release script without its tag (see Release) writes the `.deb` and `.tar.gz` to `dist/<version>/`.
 
 ```sh
-rune bundle
-sudo apt install ./target/bundle/ding-md_*.deb
+scripts/release.sh --no-tag
+sudo apt install ./dist/*/ding-md_*_amd64.deb
 ```
 
 Once installed, file managers list Ding under "Open With" for Markdown files. To have Ding open them on a double-click, choose **Open Markdown files with Ding** in the File menu; it shows only while another app is the default.

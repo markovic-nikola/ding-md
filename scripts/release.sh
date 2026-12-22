@@ -51,8 +51,14 @@ scripts/notices.py > "$OUT/THIRD_PARTY_LICENSES.md"
 rune bundle --target-dir "${CARGO_TARGET_DIR:-$ROOT/target}" --out-dir "$OUT/bundle" \
     --resource "LICENSE:LICENSE" --resource "$OUT/THIRD_PARTY_LICENSES.md:THIRD_PARTY_LICENSES.md"
 mv "$OUT/bundle/ding-linux-$ARCH.tar.gz" "$OUT/ding-$VERSION-linux-$ARCH.tar.gz"
-mv "$OUT"/bundle/*.deb "$OUT/"
-rm -rf "$OUT/bundle"
+# Rune's bundler writes the .deb's files without their folders, and dpkg won't make a folder the
+# package doesn't list: installing fails at usr/share/ding-md/. Unpacked and built again with
+# dpkg-deb, the package lists every folder, owned by root.
+dpkg-deb --raw-extract "$OUT"/bundle/*.deb "$OUT/deb"
+find "$OUT/deb" -type d -exec chmod 0755 {} +
+dpkg-deb --build --root-owner-group "$OUT/deb" "$OUT/" >/dev/null
+dpkg-deb --contents "$OUT"/*.deb | grep ' \./usr/share/ding-md/$' >/dev/null || fail "the .deb lists no usr/share/ding-md/ folder"
+rm -rf "$OUT/bundle" "$OUT/deb"
 printf '%s\n' "$NOTES" | sed '/./,$!d' > "$OUT/NOTES.md"
 (cd "$OUT" && sha256sum ./*.tar.gz ./*.deb | sed 's| \./| |' > SHA256SUMS)
 
