@@ -4,7 +4,8 @@
 The MIT and Apache licences of Ding's dependencies (Rune among them) ask that their notices
 travel with the binaries; scripts/release.sh ships this file inside each package and beside it.
 
-Only the crates the Linux binary links are listed: normal dependencies, walked from Ding,
+The fonts in Ding's own assets/fonts/ come first, each with its NAME-LICENSE.txt. Then only the
+crates the Linux binary links are listed: normal dependencies, walked from Ding,
 not build or dev ones. Packages whose licence texts are identical (a workspace's crates, say)
 share one entry.
 
@@ -80,9 +81,15 @@ def main():
         if pkg.get("repository"):
             group["sources"].add(pkg["repository"])
 
+    fonts = sorted(Path(meta["workspace_root"], "assets", "fonts").glob("*-LICENSE.txt"))
+
     out = sys.stdout
     out.write("# Third-party licences\n\n")
-    out.write(f"Ding is built with these {len(wanted)} libraries. Their notices follow, as their licences ask.\n")
+    carried = ", and carries the fonts below" if fonts else ""
+    out.write(f"Ding is built with these {len(wanted)} libraries{carried}. Their notices follow, as their licences ask.\n")
+    for licence in fonts:
+        name = licence.name.removesuffix("-LICENSE.txt")
+        out.write(f"\n## Font: {name}\n\n````text\n{licence.read_text().strip()}\n````\n")
     for group in sorted(groups.values(), key=lambda g: g["packages"][0]):
         out.write(f"\n## {', '.join(group['packages'])}\n\n")
         out.write(f"Licence: {' / '.join(sorted(group['licences']))}\n")

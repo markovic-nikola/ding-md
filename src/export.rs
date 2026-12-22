@@ -97,7 +97,8 @@ pub fn pdf(text: &str, title: &str, doc: Option<&Path>) -> Result<Vec<u8>, Strin
         show_page_numbers: Some(true),
         ..GeneratePdfOptions::default()
     };
-    let mut document = PdfDocument::from_html(&html, &images, &BTreeMap::new(), &options, &mut Vec::new())?;
+    let fonts = BTreeMap::from([("IBM Plex Mono".to_string(), Base64OrRaw::Raw(CODE_FONT.to_vec()))]);
+    let mut document = PdfDocument::from_html(&html, &images, &fonts, &options, &mut Vec::new())?;
     document.metadata.info.document_title = title.to_string();
     Ok(document.save(&PdfSaveOptions::default(), &mut Vec::new()))
 }
@@ -171,6 +172,7 @@ fn colours(p: &Palette, print: bool) -> String {
 
 /// Type and spacing shared by both formats.
 const TYPE: &str = r#"body { line-height: 1.6; }
+code, pre { font-family: "IBM Plex Mono", ui-monospace, monospace; }
 h1 { font-size: 1.9em; line-height: 1.25; margin: 0.2em 0 0.6em; }
 h2 { font-size: 1.4em; line-height: 1.3; margin: 1.4em 0 0.5em; }
 h3 { font-size: 1.15em; margin: 1.2em 0 0.4em; }
@@ -189,16 +191,19 @@ img { max-width: 100%; border-radius: 6px; }
 
 /// On screen, Ding's own faces where the reader has them.
 const SCREEN: &str = r#"body { font-family: Inter, system-ui, sans-serif; }
-code, pre { font-family: "IBM Plex Mono", ui-monospace, monospace; }
 main { max-width: 40rem; margin: 3rem auto 5rem; padding: 0 1.5rem; }
 body { font-size: 17px; margin: 0; }
 li.task .box { margin-left: -1.3em; }
 "#;
 
-/// On paper, the system's own faces: the PDF layout names nothing it might not find.
+/// On paper, the system's sans-serif for prose and Ding's own copy of IBM Plex Mono for code,
+/// handed to the PDF layout as [`CODE_FONT`].
 const PRINT: &str = r#"body { font-family: sans-serif; font-size: 11pt; margin: 0; }
-code, pre { font-family: monospace; }
 "#;
+
+/// The face Ding's editor writes in, kept in Ding (Rune's copy isn't public), so PDFs show code
+/// in it whatever the system has.
+const CODE_FONT: &[u8] = include_bytes!("../assets/fonts/IBMPlexMono-Regular.ttf");
 
 /// The MIME type for a picture file, by its extension.
 fn mime(path: &Path) -> &'static str {

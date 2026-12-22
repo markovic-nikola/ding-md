@@ -22,6 +22,7 @@ const ZOOM: &str = "zoom";
 const LINE_WIDTH: &str = "width_name";
 const MATCH_CASE: &str = "match_case";
 const WHOLE_WORD: &str = "whole_word";
+const WORDS: &str = "words";
 
 /// How many files the recent list keeps.
 const RECENT_MAX: usize = 10;
@@ -171,6 +172,20 @@ impl Session {
         p.set(WHOLE_WORD, &s.whole_word).ok();
     }
 
+    /// Words added to the dictionary, which the spell checker would otherwise forget at exit.
+    pub fn words(&self) -> Vec<String> {
+        self.prefs.get(WORDS).unwrap_or_default()
+    }
+
+    pub fn add_word(&mut self, word: &str) {
+        let mut words = self.words();
+        if !words.iter().any(|w| w == word) {
+            words.push(word.to_string());
+            words.sort();
+            self.prefs.set(WORDS, &words).ok();
+        }
+    }
+
     /// Files opened or saved lately, newest first, that still exist.
     pub fn recent(&self) -> Vec<PathBuf> {
         let paths: Vec<String> = self.prefs.get(RECENT).unwrap_or_default();
@@ -226,9 +241,13 @@ mod tests {
                 s.add_recent(f);
             }
             s.add_recent(&files[3]);
+            s.add_word("Rune");
+            s.add_word("Ding");
+            s.add_word("Rune");
         }
         let s = Session::in_dir(&dir);
         assert_eq!(s.settings(), wanted);
+        assert_eq!(s.words(), ["Ding", "Rune"], "added words stay, once each");
         let recent = s.recent();
         assert_eq!(recent.len(), RECENT_MAX);
         assert_eq!((&recent[0], &recent[1]), (&files[3], &files[11]), "newest first, no repeats");

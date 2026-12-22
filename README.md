@@ -104,7 +104,7 @@ In Live, clicking a task's circle ticks it off, table header rows are bold, and 
 While you write:
 
 - Return in a list starts the next item: the next number, or an unticked box after a task. Return on an empty item ends the list, stepping a nested item out a level first. Quotes carry on the same way.
-- Tab and Shift+Tab move list items in and out a level. In a table they move to the next or previous cell, line the columns up as they go, and Tab after the last cell adds a row.
+- Tab and Shift+Tab move list items in and out a level, and numbered items count again at both levels. In a table they move to the next or previous cell, line the columns up as they go, and Tab after the last cell adds a row.
 - Pasting a web address over selected words makes them a link.
 - Pasting a picture (a screenshot, say) saves it in an `images` folder beside the document and puts it in. Dropping or pasting picture files does the same, copying them into `images` unless they're already in the document's folder. An untitled document links dropped files where they are, and asks to be saved before taking a pasted picture.
 
@@ -114,9 +114,9 @@ Find highlights every match, ignoring case unless **Aa** is on; **W** keeps to w
 
 The file's name in the header opens recent files, Open and New. **View** holds the outline, focus mode, spell checking, text size and line width:
 
-- The outline lists the headings in a sidebar, marks the section you're in and jumps to a heading when clicked, in the editor and the preview.
+- The outline lists the headings in a sidebar, marks the section you're in and jumps to a heading when clicked, in the editor and the preview. From the keyboard, Tab to a heading, move with the arrow keys, Home and End, and press Enter or Space to jump.
 - Focus mode fades everything but the paragraph you're writing.
-- Spell checking underlines misspelled words using the system's Hunspell dictionaries, and skips code, link addresses and web addresses. Right-click a word for suggestions.
+- Spell checking underlines misspelled words using the system's Hunspell dictionaries, and skips code, link addresses and web addresses. Right-click a word for suggestions, or to add it to your dictionary; Ding keeps added words between launches.
 - Text size zooms the document only; the header and bars keep their size. Line width keeps lines at about the same number of words at any size.
 
 A file with a name saves itself a second after you stop typing, and again before Ding opens another file or closes. An untitled document can't, so closing, opening or starting a new file then asks whether to save first; so does any change Ding couldn't write.
@@ -125,7 +125,7 @@ Ding checks the open file every couple of seconds. If another program changed it
 
 An untitled document's text is kept as a draft while you type. If Ding stops without asking (a crash, a power cut), the next launch brings it back. Saving it or choosing Don't save removes the draft.
 
-**Export:** the File menu exports the document as a web page or a PDF, in Read mode's type and Ding's colours. The web page carries its local pictures inside it and follows the reader's light or dark setting; the PDF is A4 with numbered pages. Exports run in the background, and a notice offers to open the result. From a terminal, the extension picks the format:
+**Export:** the File menu exports the document as a web page or a PDF, in Read mode's type and Ding's colours. The web page carries its local pictures inside it and follows the reader's light or dark setting; the PDF is A4 with numbered pages, with code in IBM Plex Mono as in the editor. Exports run in the background, and a notice offers to open the result. From a terminal, the extension picks the format:
 
 ```sh
 ding notes.md --export notes.pdf
@@ -190,4 +190,4 @@ Rune is pre-release. Both Rune lines in `Cargo.toml` pin the same `rev`; bump th
 
 ## Licence
 
-Ding is released under the [MIT licence](LICENSE). It is built on [Rune](https://github.com/anomalyco/rune), whose bundled fonts, Inter and IBM Plex Mono, are under the SIL Open Font License.
+Ding is released under the [MIT licence](LICENSE). It is built on [Rune](https://github.com/anomalyco/rune), whose bundled fonts, Inter and IBM Plex Mono, are under the SIL Open Font License. Ding carries its own copy of IBM Plex Mono in `assets/fonts/`, with its licence, for code in exported PDFs. Each release's `THIRD_PARTY_LICENSES.md` lists every library and font built in.

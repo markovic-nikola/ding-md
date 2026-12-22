@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use rune::{Cx, El, Icon, ScrollSpec, Span, SurfaceFit, Tx, col, el, icon, row, text, text_input};
+use rune::{Cx, El, Icon, PopupEntry, PopupItem, PopupMenu, ScrollSpec, Span, SurfaceFit, Tx, col, el, icon, row, text, text_input};
 use rune::tok::motion;
 use rune_kit::{Kit, Markdown, Menu, MenuItem};
 
@@ -336,6 +336,11 @@ fn editor(s: &State, p: &Palette, live: bool) -> El {
         .text_highlights(find::highlights(s, p).into_iter().chain(outline::editor_marks(&headings)))
         .spellcheck(s.settings.spellcheck)
         .spellcheck_skip(marks::unspelled(&doc.text, &doc.marks))
+        .field_menu(|_, _, menu| keep_learned_words(menu), |s: &mut State, id, menu, _| {
+            if let (ADD_WORD, Some(word)) = (id, menu.misspelled_word()) {
+                s.add_word(word);
+            }
+        })
         .key("editor")
         .placeholder("Start writing", p.graphite)
         .color(p.ink)
@@ -486,3 +491,44 @@ static CHEVRON: Icon = Icon {
     view: 16.0,
     body: r#"<path d="M4.5 6.5L8 10l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
+
+const ADD_WORD: &str = "add-word";
+
+/// The editor's menu with Rune's Learn Spelling, which on Linux lasts until Ding closes, swapped
+/// for an item that also keeps the word in the session.
+fn keep_learned_words(menu: PopupMenu) -> PopupMenu {
+    menu.entries().iter().fold(PopupMenu::new(), |out, entry| match entry {
+        PopupEntry::Item(item) if item.id() == "learn-spelling" => {
+            out.item(PopupItem::new(ADD_WORD, "Add to Dictionary"))
+        }
+        PopupEntry::Item(item) => out.item(item.clone()),
+        PopupEntry::Separator => out.separator(),
+        PopupEntry::Submenu { title, menu, enabled } => out.submenu_enabled(title.clone(), menu.clone(), *enabled),
+        _ => out,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_editor_menu_keeps_added_words() {
+        let rune_menu = PopupMenu::new()
+            .item(PopupItem::new("suggestion-0", "Ding"))
+            .separator()
+            .item(PopupItem::new("learn-spelling", "Learn Spelling"))
+            .separator()
+            .item(PopupItem::new("copy", "Copy"));
+        let menu = keep_learned_words(rune_menu);
+        let ids: Vec<&str> = menu
+            .entries()
+            .iter()
+            .map(|e| match e {
+                PopupEntry::Item(i) => i.id(),
+                _ => "-",
+            })
+            .collect();
+        assert_eq!(ids, ["suggestion-0", "-", ADD_WORD, "-", "copy"]);
+    }
+}

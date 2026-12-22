@@ -207,6 +207,29 @@ fn the_outline_puts_the_caret_on_a_heading() {
 }
 
 #[test]
+fn arrow_keys_step_through_the_outline() {
+    let dir = Scratch::new("outline-keys");
+    let path = dir.file("doc.md", "# One\n\n## Two\n\n## Three\n");
+    let mut rt = start(Some(path), &dir);
+    rt.update(|s, _| s.change(|o| o.outline = true));
+    rt.frame(0.0);
+    let mut go = |keys: &[rune::Key]| {
+        rt.update(|_, tx| tx.focus("outline-0", true));
+        rt.frame(0.0);
+        for key in keys {
+            press(&mut rt, key.clone(), false);
+        }
+        press(&mut rt, rune::Key::Enter, false);
+        rt.state.doc.edit.focus
+    };
+    assert_eq!(go(&[]), 2, "Enter goes to the heading in focus");
+    assert_eq!(go(&[rune::Key::Down]), 10, "Down, then Enter, goes to Two");
+    assert_eq!(go(&[rune::Key::End, rune::Key::Up]), 10, "End, then Up, comes back to Two");
+    assert_eq!(go(&[rune::Key::End]), 18, "End goes to Three");
+    assert_eq!(go(&[rune::Key::Down, rune::Key::Home]), 2, "Home goes back to One");
+}
+
+#[test]
 fn view_settings_come_back_next_time() {
     let dir = Scratch::new("settings");
     let mut rt = start(None, &dir);

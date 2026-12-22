@@ -78,23 +78,86 @@ fn indent(text: &str, sel: (usize, usize), back: bool) -> Option<Change> {
     if !lines.iter().all(listed) {
         return None;
     }
-    let new: Vec<String> = lines
+    let moved: Vec<String> = lines
         .iter()
         .map(|l| {
             let step = list_width(l);
             if back {
-                let indent = l.len() - l.trim_start_matches(' ').len();
-                l[indent.min(step)..].to_string()
+                l[indent_of(l).min(step)..].to_string()
             } else {
                 format!("{}{l}", " ".repeat(step))
             }
         })
         .collect();
-    if new.iter().zip(&lines).all(|(n, o)| n == o) {
+    if moved.iter().zip(&lines).all(|(n, o)| n == o) {
         // Already at the left edge: claim the key anyway, so focus doesn't leave the editor.
         return Some(Change { range: sel.0..sel.0, text: String::new(), select: sel });
     }
-    Some(replace_lines(range, sel, &lines, &new))
+    // Numbered items count again at both the level they left and the one they joined, down to
+    // the end of the list.
+    let levels: Vec<usize> = lines.iter().copied().chain(moved.iter().map(String::as_str)).map(indent_of).collect();
+    let rest = list_rest(text, range.end);
+    let old: Vec<&str> = lines.iter().copied().chain(text[range.end..rest].split('\n').skip(1)).collect();
+    let above: Vec<&str> = text[..range.start].split('\n').collect();
+    let above = &above[..above.len() - 1];
+    let mut all: Vec<String> = above.iter().map(|l| l.to_string()).collect();
+    for (i, line) in old.iter().enumerate() {
+        let line = moved.get(i).cloned().unwrap_or_else(|| line.to_string());
+        let line = if levels.contains(&indent_of(&line)) { renumbered(&all, &line) } else { line };
+        all.push(line);
+    }
+    Some(replace_lines(range.start..rest, sel, &old, &all[above.len()..]))
+}
+
+fn indent_of(line: &str) -> usize {
+    line.len() - line.trim_start_matches(' ').len()
+}
+
+/// Where the list that ends a line at `end` stops: after its last item or the lines that carry
+/// one on (indented ones, and blank lines between items).
+fn list_rest(text: &str, end: usize) -> usize {
+    let mut rest = end;
+    let mut at = end;
+    while at < text.len() {
+        let line = line_bounds(text, at + 1, at + 1);
+        let words = &text[line.clone()];
+        let item = matches!(parse(words).prefix, Prefix::Bullet | Prefix::Number | Prefix::Task);
+        if item || (!words.trim().is_empty() && indent_of(words) > 0) {
+            rest = line.end;
+        } else if !words.trim().is_empty() {
+            break;
+        }
+        at = line.end;
+    }
+    rest
+}
+
+/// A numbered item with the number it has after the lines `above`: one more than the item
+/// before it at its level, or 1 when it starts that level.
+fn renumbered(above: &[String], line: &str) -> String {
+    let p = parse(line);
+    if p.prefix != Prefix::Number {
+        return line.to_string();
+    }
+    let level = indent_of(line);
+    let mut n = 1;
+    for prev in above.iter().rev() {
+        if prev.trim().is_empty() || indent_of(prev) > level {
+            continue;
+        }
+        let q = parse(prev);
+        if indent_of(prev) == level && q.prefix == Prefix::Number {
+            n = number(prev, q.lead).map_or(1, |m| m + 1);
+        }
+        break;
+    }
+    let digits = line[p.lead..].bytes().take_while(u8::is_ascii_digit).count();
+    format!("{}{n}{}", &line[..p.lead], &line[p.lead + digits..])
+}
+
+fn number(line: &str, lead: usize) -> Option<u64> {
+    let digits = line[lead..].bytes().take_while(u8::is_ascii_digit).count();
+    line[lead..lead + digits].parse().ok()
 }
 
 // ---- Tables --------------------------------------------------------------------------------
@@ -363,6 +426,18 @@ mod tests {
         assert_eq!(after(&t, on_tab(&t, sel, false)), "   1. one^");
         let (t, sel) = caret("plain^");
         assert!(on_tab(&t, sel, false).is_none());
+    }
+
+    #[test]
+    fn numbered_items_count_again_when_they_change_level() {
+        let tab = |text: &str, back| {
+            let (t, sel) = caret(text);
+            after(&t, on_tab(&t, sel, back))
+        };
+        assert_eq!(tab("1. a\n2. b^\n3. c", false), "1. a\n   1. b^\n2. c", "a new level starts at 1, and the old one closes up");
+        assert_eq!(tab("1. a\n   1. b^\n2. c", true), "1. a\n2. b^\n3. c", "back out, it takes the next number");
+        assert_eq!(tab("1. a\n   1. x\n2. b^", false), "1. a\n   1. x\n   2. b^", "joining a level continues it");
+        assert_eq!(tab("- a\n- b^\n\nAfter", false), "- a\n  - b^\n\nAfter", "bullets keep their marks");
     }
 
     #[test]

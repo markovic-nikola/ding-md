@@ -106,6 +106,9 @@ impl State {
     /// Opens `path`; without one, a draft a crash left behind, else the file open last time.
     /// The mode is the one last used.
     pub fn new(path: Option<PathBuf>, session: Session) -> Self {
+        for word in session.words() {
+            rune::spell::learn(&word);
+        }
         let draft = if path.is_none() { session.draft() } else { None };
         let path = path.or_else(|| session.last_file()).filter(|_| draft.is_none());
         let mut s = State {
@@ -189,6 +192,13 @@ impl State {
         let Some(c) = typing::on_tab(&self.doc.text, self.doc.edit.range(), back) else { return false };
         self.apply(c, tx);
         true
+    }
+
+    /// Adds the word at `range` of the document to the dictionary, for this and later launches.
+    pub fn add_word(&mut self, (a, b): (usize, usize)) {
+        let Some(word) = self.doc.text.get(a..b).map(str::to_string) else { return };
+        rune::spell::learn(&word);
+        self.session.add_word(&word);
     }
 
     /// A paste into the editor: an image or image files go in as pictures, and a web address

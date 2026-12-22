@@ -5,6 +5,13 @@ here, so every version in Cargo.toml needs a section before it ships.
 
 ## Unreleased
 
+- Tab and Shift+Tab renumber numbered lists at the level an item leaves and the one it joins.
+- Words added to the dictionary from the editor's menu are kept between launches.
+- The outline works from the keyboard: arrow keys, Home and End move between headings, and Enter jumps to one.
+- Exported PDFs show code in IBM Plex Mono, as the editor does, whatever fonts the system has.
+- The binary is about a fifth smaller (55 MB), built with whole-program optimisation.
+- Every push is tested and packaged on GitHub Actions, and a pushed tag publishes the release.
+
 ## 0.1.0 (2026-12-22)
 
 The first release.

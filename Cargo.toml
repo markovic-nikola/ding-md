@@ -22,6 +22,10 @@ base64 = "0.23"
 
 [profile.release]
 strip = true
+# Whole-program optimisation: the binary is about a fifth smaller (69 MB to 55 MB, most of the
+# difference in the PDF exporter's crates) for a slower release build.
+lto = "fat"
+codegen-units = 1
 
 # The PDF exporter lays pages out and reads fonts slowly unoptimised; build it optimised even in
 # debug builds so tests and dev runs export in a moment.
