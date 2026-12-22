@@ -1,0 +1,38 @@
+# Everything a Ding build needs on an Ubuntu runner: the libraries Rune builds against, Vulkan's
+# software driver for the tests, the pinned toolchain, a build cache, and Rune's CLI at the
+# revision Cargo.toml pins (for `rune bundle`). ci.yml and release.yml both start here.
+name: Set up a Ding build
+description: System packages, the pinned Rust toolchain, a cargo cache and Rune's CLI.
+runs:
+  using: composite
+  steps:
+    - name: Install system packages
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev
+
+    - name: Install the Rust toolchain from rust-toolchain.toml
+      shell: bash
+      run: rustup toolchain install
+
+    - uses: Swatinem/rust-cache@v2
+      with:
+        cache-on-failure: true
+
+    - name: Find the pinned Rune revision
+      id: rune
+      shell: bash
+      run: echo "rev=$(sed -n 's/^rune = .*rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
+
+    - name: Cache Rune's CLI
+      id: rune-cli
+      uses: actions/cache@v5
+      with:
+        path: ~/.cargo/bin/rune
+        key: rune-cli-${{ runner.os }}-${{ steps.rune.outputs.rev }}
+
+    - name: Install Rune's CLI
+      if: steps.rune-cli.outputs.cache-hit != 'true'
+      shell: bash
+      run: cargo install --locked --git https://github.com/anomalyco/rune --rev "${{ steps.rune.outputs.rev }}" rune-cli

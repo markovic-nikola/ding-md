@@ -1,5 +1,7 @@
 # Ding
 
+[![CI](https://github.com/markovic-nikola/ding-md/actions/workflows/ci.yml/badge.svg)](https://github.com/markovic-nikola/ding-md/actions/workflows/ci.yml)
+
 A modern, minimal Markdown viewer and editor for Linux, built in Rust on [Rune](https://github.com/anomalyco/rune).
 
 ![Ding in Live mode: the Markdown source shown as the finished page](assets/screenshots/live-light.png)
@@ -63,7 +65,13 @@ scripts/release.sh
 scripts/release.sh --no-tag
 ```
 
-It refuses an uncommitted tree or a version without notes, runs the tests and clippy, and writes `dist/<version>/`: the `.tar.gz`, the `.deb`, `SHA256SUMS`, `NOTES.md` and `THIRD_PARTY_LICENSES.md`. That last one, from `scripts/notices.py`, holds the notices of every library built in, as their licences ask; it also goes inside both packages with Ding's LICENSE, under `usr/share/ding-md/`. Then it tags `v<version>` locally (`--no-tag` skips that, to try a release out). Pushing the tag is up to you.
+It refuses an uncommitted tree or a version without notes, runs the tests and clippy, and writes `dist/<version>/`: the `.tar.gz`, the `.deb`, `SHA256SUMS`, `NOTES.md` and `THIRD_PARTY_LICENSES.md`. That last one, from `scripts/notices.py`, holds the notices of every library built in, as their licences ask; it also goes inside both packages with Ding's LICENSE, under `usr/share/ding-md/`. Then it tags `v<version>` locally (`--no-tag` skips that, to try a release out). Pushing the tag publishes the release: GitHub Actions builds it again with the same script and creates the GitHub release with those files and the notes.
+
+```sh
+git push origin main v<version>
+```
+
+On every push to `main` and every pull request, CI runs the same script with `--no-tag`, so the tests, clippy and packaging all have to pass, and keeps the packages for two weeks as a download from the run. Both workflows share their setup, in `.github/actions/setup/`.
 
 ## Use
 
@@ -173,6 +181,7 @@ cargo run -- --snap assets/screenshots/split.png --scene split --theme light --s
 - `scripts/install.sh`: per-user install from the bundler's output
 - `scripts/release.sh`: checks, bundles and tags a release
 - `scripts/notices.py`: the licence notices of the libraries built into Ding
+- `.github/`: CI on every push, and the release built and published from a pushed tag
 - `CHANGELOG.md`: what changed in each release
 
 ## Updating Rune

@@ -22,6 +22,10 @@ ARCH="$(uname -m)"
 fail() { echo "release: $*" >&2; exit 1; }
 
 [ -z "$(git status --porcelain)" ] || fail "the tree has uncommitted changes; commit them first"
+# Building for a pushed tag (release.yml): it must name this version.
+if [ "${GITHUB_REF_TYPE:-}" = tag ] && [ "${GITHUB_REF_NAME:-}" != "$TAG" ]; then
+    fail "the tag is $GITHUB_REF_NAME but Cargo.toml's version is $VERSION"
+fi
 if [ "$TAG_IT" = yes ] && git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
     fail "$TAG is already tagged; raise the version in Cargo.toml"
 fi
