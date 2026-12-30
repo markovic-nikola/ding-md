@@ -4,6 +4,7 @@ package ding
 // raylib.
 //
 //	ding [--scale N] [FILE.md]
+//	ding FILE.md --export OUT.html|OUT.pdf
 //	ding --snap OUT.png [--scene NAME] [--theme light|dark] [--scale N] [FILE.md]
 
 import "core:fmt"
@@ -12,7 +13,6 @@ import "core:strconv"
 import "core:strings"
 import "core:time"
 import rl "vendor:raylib"
-import "vendor:raylib/rlgl"
 
 rl_Key :: rl.KeyboardKey
 
@@ -29,6 +29,7 @@ app_version :: proc() -> string {
 
 Options :: struct {
 	file, snap, scene, theme: string,
+	export:                   Maybe(string),
 	scale:                    f32,
 }
 
@@ -37,6 +38,7 @@ main :: proc() {
 	if !ok do os.exit(2)
 	rl.SetTraceLogLevel(.WARNING)
 	app := new(App)
+	if out, exporting := options.export.?; exporting && options.file != "" do os.exit(export_and_quit(options.file, out))
 	if options.snap != "" do snap(app, options)
 	else do run(app, options)
 }
@@ -54,9 +56,11 @@ read_arguments :: proc() -> (o: Options, ok: bool) {
 			fmt.println(APP_NAME, app_version(), "(Odin)")
 			os.exit(0)
 		case "--help", "-h":
-			fmt.println("Usage: ding [--scale N] [FILE.md]\n       ding --snap OUT.png [--scene NAME] [--theme light|dark] [--scale N] [FILE.md]")
-			fmt.println("Scenes: sample write split read outline focus find unsaved file-menu view-menu")
+			fmt.println("Usage: ding [--scale N] [FILE.md]\n       ding FILE.md --export OUT.html|OUT.pdf\n       ding --snap OUT.png [--scene NAME] [--theme light|dark] [--scale N] [FILE.md]")
+			fmt.println("Scenes: sample write split read outline focus focus-write zoom find find-options unsaved conflict file-menu view-menu")
 			os.exit(0)
+		case "--export":
+			o.export = value(args, &i)
 		case "--snap":
 			o.snap = value(args, &i)
 		case "--scene":
@@ -70,16 +74,36 @@ read_arguments :: proc() -> (o: Options, ok: bool) {
 				fmt.eprintln("Unknown option:", args[i])
 				return
 			}
-			o.file = args[i]
+			o.file = path_from_argument(args[i])
 		}
 	}
 	return o, true
 }
 
+// A plain path, or a `file://` address as file managers pass through the desktop entry's `%U`.
+path_from_argument :: proc(arg: string, allocator := context.allocator) -> string {
+	if !strings.has_prefix(arg, "file://") do return strings.clone(arg, allocator)
+	// Drop an optional host ("file://localhost/…"), then undo percent-encoding.
+	path := arg[len("file://"):]
+	if slash := strings.index_byte(path, '/'); slash >= 0 do path = path[slash:]
+	out := make([dynamic]u8, 0, len(path), allocator)
+	for i := 0; i < len(path); i += 1 {
+		if path[i] == '%' && i + 2 < len(path) {
+			if n, ok := strconv.parse_uint(path[i + 1:i + 3], 16); ok {
+				append(&out, u8(n))
+				i += 2
+				continue
+			}
+		}
+		append(&out, path[i])
+	}
+	return string(out[:])
+}
+
 // `shown` is for a window to look at, which has to fit the desktop; a picture can be any size.
 @(private = "file")
 open_window :: proc(size: [2]i32, scale: f32, shown: bool) {
-	rl.SetConfigFlags({.MSAA_4X_HINT, .WINDOW_RESIZABLE, .WINDOW_HIDDEN} + (rl.ConfigFlags{.VSYNC_HINT} if shown else {}))
+	rl.SetConfigFlags({.WINDOW_RESIZABLE, .WINDOW_UNDECORATED, .WINDOW_HIDDEN} + (rl.ConfigFlags{.VSYNC_HINT} if shown else {}))
 	desktop_scale, limit := desktop()
 	ui_scale = scale if scale > 0 else desktop_scale
 	w, h := i32(f32(size.x) * ui_scale), i32(f32(size.y) * ui_scale)
@@ -90,23 +114,31 @@ open_window :: proc(size: [2]i32, scale: f32, shown: bool) {
 	rl.SetExitKey(.KEY_NULL)
 }
 
+// How often to ask the desktop whether it is dark.
+@(private = "file")
+LOOK_EVERY :: 3.0
+
 @(private = "file")
 run :: proc(app: ^App, o: Options) {
+	config_dir_find()
 	settings := settings_load()
-	last := strings.clone(settings.file, context.temp_allocator)
 	app_init(app, settings)
 	app.dark = system_dark()
-	if o.file != "" do open_file(app, o.file)
-	else if last != "" && os.exists(last) do open_file(app, last)
+	open_first(app, o.file)
 
 	open_window(settings.window, o.scale, true)
+	window_name_itself()
 	set_min_size()
 	rl.ClearWindowState({.WINDOW_HIDDEN})
+	if settings.maximized do rl.MaximizeWindow()
 
 	title := ""
 	frames := 3 // to draw before resting; a click's effect can take a frame to show
+	drawn_at: f64
+	next_look := now_seconds() + LOOK_EVERY
 	was_focused := true
 	for !app.quit {
+		ui.now = now_seconds()
 		active := ui_read_input()
 		if rl.WindowShouldClose() {
 			request(app, {kind = .Close})
@@ -114,23 +146,41 @@ run :: proc(app: ^App, o: Options) {
 		}
 		if rl.IsFileDropped() {
 			dropped := rl.LoadDroppedFiles()
-			if dropped.count > 0 do request(app, {.Open_File, strings.clone(string(dropped.paths[0]))})
+			paths := make([]string, dropped.count, context.temp_allocator)
+			for &path, i in paths do path = strings.clone(string(dropped.paths[i]), context.temp_allocator)
 			rl.UnloadDroppedFiles(dropped)
+			drop_files(app, paths)
 			active = true
 		}
 		focused := rl.IsWindowFocused()
 		if focused && !was_focused && o.scale <= 0 do follow_scale(app.settings.window)
 		active ||= rl.IsWindowResized() || focused != was_focused
 		was_focused = focused
-		active ||= app_tick(app, now_seconds())
+		if active do ui.last_input = ui.now
+		changed := app_tick(app, ui.now)
+		active ||= changed
+		if focused && ui.now > next_look {
+			next_look = ui.now + LOOK_EVERY
+			if dark := system_dark(); dark != app.dark {
+				app.dark = dark
+				active = true
+			}
+		}
 		if active do frames = 3
+		if ui.wake_at > 0 && ui.now >= ui.wake_at do frames = max(frames, 1)
 
 		if frames > 0 {
 			frames -= 1
+			// The first frame after a rest moves things by one frame's time, not by the whole rest.
+			ui.dt = clamp(f32(ui.now - drawn_at), 1.0 / 240, 1.0 / 30) if ui.moving else 1.0 / 60
+			drawn_at = ui.now
 			size := [2]f32{f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())} / ui_scale
 			rl.BeginDrawing()
+			canvas_begin()
 			frame(app, size.x, size.y)
+			canvas_end()
 			rl.EndDrawing()
+			if ui.moving do frames = max(frames, 1)
 			if !rl.IsWindowMaximized() do app.settings.window = {i32(size.x), i32(size.y)}
 			if t := app_title(app); t != title {
 				delete(title)
@@ -148,13 +198,14 @@ run :: proc(app: ^App, o: Options) {
 		delete(app.settings.file)
 		app.settings.file = ""
 	}
+	app.settings.maximized = bool(rl.IsWindowMaximized())
 	settings_save(app.settings)
 	rl.CloseWindow()
 }
 
 @(private = "file")
 set_min_size :: proc() {
-	rl.SetWindowMinSize(i32(480 * ui_scale), i32(320 * ui_scale))
+	rl.SetWindowMinSize(i32(f32(MIN_WINDOW.x) * ui_scale), i32(f32(MIN_WINDOW.y) * ui_scale))
 }
 
 // Takes up a scale chosen in the desktop's settings while Ding was open, keeping the window's size
@@ -173,7 +224,8 @@ follow_scale :: proc(size: [2]i32) {
 @(private = "file")
 snap :: proc(app: ^App, o: Options) {
 	app_init(app, DEFAULT_SETTINGS)
-	app.settings.theme = .Dark if o.theme == "dark" else .Light
+	app.dark = o.theme == "dark"
+	ui.still = true
 	if o.file != "" do open_file(app, o.file)
 	else do set_doc(app, doc_make(SAMPLE))
 	app.focus = .Find // so no caret shows, as in the Rust app's pictures
@@ -197,6 +249,19 @@ snap :: proc(app: ^App, o: Options) {
 	case "focus":
 		writing(app)
 		app.settings.focus = true
+	case "focus-write":
+		writing(app)
+		app.settings.focus = true
+		app.settings.mode = .Write
+	case "zoom":
+		app.settings.zoom, app.settings.width = 1.25, .Narrow
+	case "find-options":
+		app.settings.whole_word = true
+		find_open(app, false)
+		doc_insert(&app.find.query, "ding")
+		find_changed(app)
+	case "conflict":
+		app.conflict = true
 	case "find":
 		find_open(app, true)
 		app_type(app, "e")
@@ -205,6 +270,7 @@ snap :: proc(app: ^App, o: Options) {
 		app.pending = {kind = .Close}
 	case "file-menu":
 		app.popup, app.menu_at = .File, -1
+		app.elsewhere = true // as on a desktop where another app opens Markdown
 	case "view-menu":
 		app.popup, app.menu_at = .View, -1
 	case:
@@ -217,12 +283,15 @@ snap :: proc(app: ^App, o: Options) {
 	ui.mouse = {-1, -1}
 	for _ in 0 ..< 2 {
 		rl.BeginDrawing()
+		canvas_begin()
 		frame(app, f32(size.x), f32(size.y))
+		canvas_end()
 		rl.EndDrawing()
 	}
 	rl.BeginDrawing()
+	canvas_begin()
 	frame(app, f32(size.x), f32(size.y))
-	rlgl.DrawRenderBatchActive()
+	canvas_end()
 	image := rl.LoadImageFromScreen()
 	rl.EndDrawing()
 	written := rl.ExportImage(image, strings.clone_to_cstring(o.snap, context.temp_allocator))

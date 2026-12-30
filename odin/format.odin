@@ -1,12 +1,10 @@
 package ding
 
-// Formatting commands and help while typing: a port of ../src/format.rs and the list half of
-// ../src/typing.rs. Each is one replacement, so a single undo takes it back.
+// Formatting commands: a port of ../src/format.rs. Each is one replacement, so a single undo takes
+// it back.
 
 import "core:fmt"
-import "core:strconv"
 import "core:strings"
-import "core:unicode"
 
 Format :: enum {
 	Heading_1,
@@ -330,7 +328,6 @@ code_block_change :: proc(text: string, sel: Range, marks: []Mark) -> Change {
 
 // Replaces `old` lines with `fresh` ones. A caret keeps its place in its words; a selection grows
 // to cover the changed lines.
-@(private = "file")
 replace_lines :: proc(range: Range, sel: Range, old, fresh: []string) -> Change {
 	text := strings.join(fresh, "\n")
 	end := range.lo + len(text)
@@ -347,150 +344,4 @@ replace_lines :: proc(range: Range, sel: Range, old, fresh: []string) -> Change 
 		new_at += len(fresh[i]) + 1
 	}
 	return {range.lo, range.hi, text, {end, end}}
-}
-
-// ---- Return --------------------------------------------------------------------------------
-
-// Return inside a list item or quote: the next line starts with the same marker (the next number,
-// an unticked box). On an empty item, Return ends the list instead: a nested item steps out a
-// level, a top one loses its marker.
-return_change :: proc(d: ^Document) -> (c: Change, ok: bool) {
-	context.allocator = context.temp_allocator
-	if d.anchor != d.focus do return
-	text, at := doc_text(d), d.focus
-	line := line_bounds(text, at, at)
-	words := text[line.lo:line.hi]
-	p := parse_line(words)
-	listed := p.prefix in LIST_PREFIXES
-	if !(listed || p.quoted && p.prefix == .None) || at < line.lo + p.body do return
-	if strings.trim_space(words[p.body:]) == "" {
-		cut := p.body
-		if indent := indent_of(words); indent > 0 && listed do cut = min(indent, list_width(words))
-		end := line.hi - cut
-		return {line.lo, line.lo + cut, "", {end, end}}, true
-	}
-	before, item := words[:p.lead], words[p.lead:p.body]
-	next := words[:p.body]
-	#partial switch p.prefix {
-	case .Number:
-		digits := count_digits(item)
-		n, _ := strconv.parse_int(item[:digits], 10)
-		next = fmt.aprintf("%s%d%s", before, n + 1, item[digits:])
-	case .Task:
-		next = strings.concatenate({before, item[:len(item) - 4], "[ ] "})
-	}
-	end := at + 1 + len(next)
-	return {at, at, strings.concatenate({"\n", next}), {end, end}}, true
-}
-
-@(private = "file")
-indent_of :: proc(line: string) -> int {
-	return len(line) - len(strings.trim_left(line, " "))
-}
-
-// How far a nested item of `line` steps in: the width of its list marker.
-@(private = "file")
-list_width :: proc(line: string) -> int {
-	n, _ := list_marker(strings.trim_left_space(line))
-	return n if n > 0 else 2
-}
-
-// ---- Tab -----------------------------------------------------------------------------------
-
-// Tab (or Shift+Tab, `back`): indents or outdents every list item the selection touches, as long
-// as all of them are, and counts numbered items again. In a code block it types spaces.
-tab_change :: proc(d: ^Document, back: bool) -> (c: Change, ok: bool) {
-	context.allocator = context.temp_allocator
-	text := doc_text(d)
-	lo, hi := doc_sel(d)
-	sel := Range{lo, hi}
-	if _, in_code := enclosing(d.marks, .Code_Block, sel); in_code && !back && lo == hi {
-		return {lo, hi, "    ", {lo + 4, lo + 4}}, true
-	}
-	range := line_bounds(text, lo, hi)
-	lines := strings.split(text[range.lo:range.hi], "\n")
-	for l in lines {
-		if parse_line(l).prefix not_in LIST_PREFIXES do return
-	}
-	levels: map[int]bool // the levels items left and joined, which count again
-	moved := make([]string, len(lines))
-	changed := false
-	for l, i in lines {
-		step := list_width(l)
-		moved[i] = l[min(indent_of(l), step):] if back else strings.concatenate({strings.repeat(" ", step), l})
-		changed ||= len(moved[i]) != len(l)
-		levels[indent_of(l)] = true
-		levels[indent_of(moved[i])] = true
-	}
-	if !changed do return {lo, lo, "", {d.anchor, d.focus}}, true
-
-	rest := list_rest(text, range.hi)
-	old := strings.split(text[range.lo:rest], "\n")
-	above := strings.split(text[:range.lo], "\n")
-	all := make([dynamic]string)
-	append(&all, ..above[:len(above) - 1])
-	kept := len(all)
-	for l, i in old {
-		line := moved[i] if i < len(moved) else l
-		append(&all, renumbered(all[:], line) if levels[indent_of(line)] else line)
-	}
-	return replace_lines({range.lo, rest}, sel, old, all[kept:]), true
-}
-
-// Where the list that ends a line at `end` stops: after its last item or the lines that carry one
-// on (indented ones, and blank lines between items).
-@(private = "file")
-list_rest :: proc(text: string, end: int) -> int {
-	rest, at := end, end
-	for at < len(text) {
-		line := line_bounds(text, at + 1, at + 1)
-		words := text[line.lo:line.hi]
-		blank := strings.trim_space(words) == ""
-		if parse_line(words).prefix in LIST_PREFIXES || (!blank && indent_of(words) > 0) {
-			rest = line.hi
-		} else if !blank {
-			break
-		}
-		at = line.hi
-	}
-	return rest
-}
-
-// A numbered item with the number it has after the lines `above`: one more than the item before it
-// at its level, or 1 when it starts that level.
-@(private = "file")
-renumbered :: proc(above: []string, line: string) -> string {
-	p := parse_line(line)
-	if p.prefix != .Number do return line
-	level, n := indent_of(line), 1
-	#reverse for prev in above {
-		if strings.trim_space(prev) == "" || indent_of(prev) > level do continue
-		q := parse_line(prev)
-		if indent_of(prev) == level && q.prefix == .Number {
-			item := prev[q.lead:]
-			m, _ := strconv.parse_int(item[:count_digits(item)], 10)
-			n = m + 1
-		}
-		break
-	}
-	digits := count_digits(line[p.lead:])
-	return fmt.aprintf("%s%d%s", line[:p.lead], n, line[p.lead + digits:])
-}
-
-// ---- Paste ---------------------------------------------------------------------------------
-
-// A web address pasted over words on one line makes them a link to it.
-paste_link_change :: proc(d: ^Document, pasted: string) -> (c: Change, ok: bool) {
-	url := strings.trim_space(pasted)
-	lo, hi := doc_sel(d)
-	words := doc_text(d)[lo:hi]
-	if !is_web_address(url) || words == "" || strings.contains(words, "\n") do return
-	link := fmt.tprintf("[%s](%s)", words, url)
-	end := lo + len(link)
-	return {lo, hi, link, {end, end}}, true
-}
-
-is_web_address :: proc(s: string) -> bool {
-	known := strings.has_prefix(s, "https://") || strings.has_prefix(s, "http://") || strings.has_prefix(s, "mailto:")
-	return known && strings.index_proc(s, unicode.is_space) < 0
 }

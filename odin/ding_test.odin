@@ -9,10 +9,8 @@ import "core:path/filepath"
 import "core:strings"
 import "core:testing"
 
-@(private = "file")
 T :: ^testing.T
 
-@(private = "file")
 marked :: proc(text: string, kind: Mark_Kind) -> string {
 	parts := make([dynamic]string, context.temp_allocator)
 	for m in scan(text, context.temp_allocator) {
@@ -22,7 +20,6 @@ marked :: proc(text: string, kind: Mark_Kind) -> string {
 }
 
 // A document from text where `^` marks the caret, or `[` and `]` a selection.
-@(private = "file")
 doc_at :: proc(marked: string, open := "[", close := "]") -> Document {
 	text := marked
 	a, b := strings.index(text, "^"), -1
@@ -40,7 +37,6 @@ doc_at :: proc(marked: string, open := "[", close := "]") -> Document {
 	return d
 }
 
-@(private = "file")
 show :: proc(d: ^Document) -> string {
 	lo, hi := doc_sel(d)
 	t := doc_text(d)
@@ -151,7 +147,7 @@ return_and_tab_carry_lists :: proc(t: T) {
 	_, carried := return_change(&plain)
 	testing.expect(t, !carried)
 
-	tabs := [?]Case{{"1. a\n2. b^\n3. c", "1. a\n   1. b^\n2. c"}, {"- a\n- b^", "- a\n  - b^"}}
+	tabs := [?]Case{{"1. one^", "   1. one^"}, {"1. a\n   1. x\n2. b^", "1. a\n   1. x\n   2. b^"}, {"- a\n- b^\n\nAfter", "- a\n  - b^\n\nAfter"}, {"1. a\n2. b^\n3. c", "1. a\n   1. b^\n2. c"}, {"- a\n- b^", "- a\n  - b^"}}
 	for c in tabs {
 		d := doc_at(c.before)
 		defer doc_destroy(&d)
@@ -164,6 +160,50 @@ return_and_tab_carry_lists :: proc(t: T) {
 		doc_apply(&d, change)
 		testing.expectf(t, show(&d) == c.before, "Shift+Tab goes back to %q: got %q", c.before, show(&d))
 	}
+}
+
+@(test)
+tab_moves_through_a_table :: proc(t: T) {
+	Case :: struct {
+		back:          bool,
+		before, after: string,
+	}
+	cases := [?]Case {
+		{false, "| Name | Keys |\n|-|:-:|\n| Op^en | Ctrl+O |", "| Name | Keys   |\n| ---- | :----: |\n| Open | [Ctrl+O] |"},
+		{false, "| A | B |\n| - | - |\n| 1 | 2^ |", "| A   | B   |\n| --- | --- |\n| 1   | 2   |\n| ^    |     |"},
+		{true, "| A | B |\n| - | - |\n| ^1 | 2 |", "| A   | [B]   |\n| --- | --- |\n| 1   | 2   |"},
+		{true, "| ^A |\n|-|", "| [A]   |\n| --- |"},
+		{false, "x\n\n| é^ | b |\n\ny", "x\n\n| é   | [b]   |\n\ny"},
+	}
+	for c in cases {
+		d := doc_at(c.before)
+		defer doc_destroy(&d)
+		change, ok := tab_change(&d, c.back)
+		testing.expect(t, ok)
+		doc_apply(&d, change)
+		testing.expectf(t, show(&d) == c.after, "Tab in %q: got %q", c.before, show(&d))
+	}
+	for text in ([?]string{"plain^", "|^-|"}) {
+		d := doc_at(text)
+		defer doc_destroy(&d)
+		_, ok := tab_change(&d, false)
+		testing.expectf(t, !ok, "%q leaves Tab alone", text)
+	}
+	context.allocator = context.temp_allocator
+	testing.expect_value(t, strings.join(table_cells("| a \\| b | c |"), "/"), "a \\| b/c")
+}
+
+@(test)
+pictures_go_on_their_own_line :: proc(t: T) {
+	d := doc_at("before[ ]after")
+	defer doc_destroy(&d)
+	doc_apply(&d, insert_block(&d, "![](a.png)"))
+	testing.expect_value(t, show(&d), "before\n![](a.png)^\nafter")
+	testing.expect_value(t, image_markup("cat", "my cat.png"), "![cat](<my cat.png>)")
+	testing.expect_value(t, link_path("/notes", "/notes/images/a.png"), "images/a.png")
+	testing.expect_value(t, link_path("/notes", "/notes-2/b.png"), "/notes-2/b.png")
+	testing.expect_value(t, link_path("", "/x/c.png"), "/x/c.png")
+	testing.expect(t, is_image("a.PNG") && is_image("/x/b.svg") && !is_image("png") && !is_image("a.md"))
 }
 
 @(test)
@@ -338,13 +378,11 @@ temp_file :: proc(name, text: string) -> string {
 	return path
 }
 
-@(private = "file")
 file_text :: proc(path: string) -> string {
 	data, _ := os.read_entire_file(path, context.temp_allocator)
 	return string(data)
 }
 
-@(private = "file")
 press :: proc(app: ^App, key: rl_Key, letter: u8 = 0, ctrl := false, shift := false) {
 	app_key(app, {key = key, letter = letter, ctrl = ctrl, shift = shift})
 }
@@ -436,6 +474,11 @@ keys_move_and_edit :: proc(t: T) {
 
 	press(&app, .H, 'h', ctrl = true)
 	app_type(&app, "one")
+	ui.order = make([dynamic]Id) // as a frame leaves it
+	defer ui.order = {}
+	append(&ui.order, FIND_FIELD, id("find-bar"), REPLACE_FIELD)
+	press(&app, .TAB)
+	testing.expect_value(t, app.focus, Focus.Control)
 	press(&app, .TAB)
 	app_type(&app, "1")
 	replace_all(&app)

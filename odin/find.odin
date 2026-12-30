@@ -96,7 +96,7 @@ show_match :: proc(app: ^App, found: []Range) {
 	if app.find.current >= len(found) do return
 	m := found[app.find.current]
 	doc_select(&app.doc, m.lo, m.hi)
-	app.reveal = true
+	app.reveal = .Match
 }
 
 replace_current :: proc(app: ^App) {

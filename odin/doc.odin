@@ -70,6 +70,16 @@ doc_name :: proc(d: ^Document) -> string {
 	return "Untitled" if d.path == "" else filepath.base(d.path)
 }
 
+// The file's name without its extension.
+doc_stem :: proc(d: ^Document) -> string {
+	return file_stem(doc_name(d))
+}
+
+file_stem :: proc(path: string) -> string {
+	name := filepath.base(path)
+	return strings.trim_suffix(name, filepath.ext(name))
+}
+
 // The selection in order.
 doc_sel :: proc(d: ^Document) -> (lo, hi: int) {
 	return min(d.anchor, d.focus), max(d.anchor, d.focus)
@@ -165,6 +175,12 @@ doc_redo :: proc(d: ^Document) -> bool {
 	doc_derive(d)
 	doc_select(d, e.after[0], e.after[1])
 	return true
+}
+
+// Undo reaches no further back than this.
+doc_forget_edits :: proc(d: ^Document) {
+	clear_edits(&d.undo)
+	clear_edits(&d.redo)
 }
 
 @(private = "file")
@@ -320,12 +336,15 @@ doc_reload :: proc(d: ^Document) -> (problem: string) {
 	prefix, suffix := common_ends(old, fresh)
 	lo, hi := prefix, len(old) - suffix
 	inserted := fresh[prefix:len(fresh) - suffix]
-	follow :: proc(at, lo, hi, inserted: int) -> int {
+	// Inside the change, the caret stays as far along as the new text reaches.
+	follow :: proc(at, lo, hi: int, inserted: string) -> int {
 		if at <= lo do return at
-		if at >= hi do return at - hi + lo + inserted
-		return lo
+		if at >= hi do return at - hi + lo + len(inserted)
+		in_change := min(at - lo, len(inserted))
+		for in_change > 0 && splits_rune(inserted, in_change) do in_change -= 1
+		return lo + in_change
 	}
-	sel := [2]int{follow(d.anchor, lo, hi, len(inserted)), follow(d.focus, lo, hi, len(inserted))}
+	sel := [2]int{follow(d.anchor, lo, hi, inserted), follow(d.focus, lo, hi, inserted)}
 	doc_replace(d, lo, hi, inserted, sel)
 	delete(d.saved)
 	d.saved = strings.clone(doc_text(d))

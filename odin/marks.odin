@@ -241,6 +241,8 @@ scan_inline :: proc(s: string, at: int, out: ^[dynamic]Mark, escapes := false) {
 			opens := c != '_' || i == 0 || !is_word_byte(s[i - 1])
 			n := min(run, 3)
 			if c == '~' do opens = n == 2
+			// The preview reads "2 * 3" as it stands: a mark opens against its word.
+			if escapes && i + run < len(s) && s[i + run] == ' ' do opens = false
 			close := closing_run(s, i + run, c, n, escapes) if opens else -1
 			if close >= 0 {
 				kind: Mark_Kind = .Strike if c == '~' else .Emphasis if n == 1 else .Strong
@@ -269,7 +271,6 @@ scan_inline :: proc(s: string, at: int, out: ^[dynamic]Mark, escapes := false) {
 	}
 }
 
-@(private = "file")
 is_word_byte :: proc(c: u8) -> bool {
 	switch c {
 	case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9':
@@ -278,7 +279,6 @@ is_word_byte :: proc(c: u8) -> bool {
 	return false
 }
 
-@(private = "file")
 is_punctuation :: proc(c: u8) -> bool {
 	switch c {
 	case '!' ..= '/', ':' ..= '@', '[' ..= '`', '{' ..= '~':
@@ -301,7 +301,7 @@ closing_run :: proc(s: string, from: int, c: u8, n: int, escapes: bool) -> int {
 			continue
 		}
 		run := run_length(s, j)
-		if run == n && j > from do return j
+		if run == n && j > from && !(escapes && s[j - 1] == ' ') do return j
 		j += run
 	}
 	return -1
@@ -309,7 +309,6 @@ closing_run :: proc(s: string, from: int, c: u8, n: int, escapes: bool) -> int {
 
 // For `text](target)` starting at `from`: the offsets of `]` and just past `)`. Brackets inside the
 // text pair up first, so a badge, `[![alt](picture)](target)`, is one link around a picture.
-@(private = "file")
 link_end :: proc(s: string, from: int) -> (text_end, end: int, ok: bool) {
 	depth := 0
 	text_end = from

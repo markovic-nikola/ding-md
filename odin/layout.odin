@@ -4,6 +4,7 @@ package ding
 // byte it came from, so a click finds its place in the text and the caret finds its place on the
 // page, whatever is hidden between.
 
+import "core:strings"
 import "core:unicode"
 import "core:unicode/utf8"
 import rl "vendor:raylib"
@@ -24,6 +25,20 @@ Tone :: enum u8 {
 	Graphite,
 	Brass,
 	Dim,
+	// What the colours of code in the preview stand for. `highlight` gives them out.
+	Muted,
+	Comment,
+	Punctuation,
+	Operator,
+	Variable,
+	Keyword,
+	String,
+	Number,
+	Type,
+	Function,
+	Property,
+	Regex,
+	Attribute,
 }
 
 Symbol :: enum u8 {
@@ -58,11 +73,21 @@ Line :: struct {
 	soft:         bool, // wrapped: the text carries on, on the next line
 }
 
+// A picture shown under the line that names it, in Live mode.
+Placed_Picture :: struct {
+	at:      int, // the byte its markup ends at
+	picture: ^Picture,
+	size:    [2]f32,
+	y:       f32, // set by the layout
+}
+
 Layout :: struct {
-	glyphs: [dynamic]Glyph,
-	lines:  [dynamic]Line,
-	height: f32,
-	width:  f32, // of the widest line
+	glyphs:   [dynamic]Glyph,
+	lines:    [dynamic]Line,
+	height:   f32,
+	width:    f32, // of the widest line
+	code_pad: f32,
+	pictures: []Placed_Picture,
 }
 
 // ---- Styles --------------------------------------------------------------------------------
@@ -176,8 +201,10 @@ SYMBOL_WIDTHS := [Symbol]f32 {
 }
 
 // Sets `text` in lines no wider than `width` (0 for no limit). `styles` has one entry per byte.
-layout_make :: proc(text: string, styles: []Style, type: Type, width: f32, allocator := context.allocator) -> Layout {
-	l: Layout
+// `pictures` go under the lines that name them, in order.
+layout_make :: proc(text: string, styles: []Style, type: Type, width: f32, allocator := context.allocator, pictures: []Placed_Picture = nil) -> Layout {
+	l := Layout{code_pad = type.code_pad, pictures = pictures}
+	placed := 0
 	l.glyphs = make([dynamic]Glyph, 0, len(text), allocator)
 	l.lines = make([dynamic]Line, 0, len(text) / 40 + 1, allocator)
 	line := Line{}
@@ -196,6 +223,7 @@ layout_make :: proc(text: string, styles: []Style, type: Type, width: f32, alloc
 		if r == '\n' {
 			line.end = at
 			finish(&l, &line, type)
+			place_pictures(&l, &placed, at)
 			line = {first = len(l.glyphs), start = i}
 			x, break_at = 0, -1
 			continue
@@ -207,18 +235,26 @@ layout_make :: proc(text: string, styles: []Style, type: Type, width: f32, alloc
 			g.size = type.sizes[0]
 		} else {
 			mono := type.mono || .Mono in s.flags
-			face: Face = .Mono if mono else .Semibold if .Bold in s.flags else .Regular
+			bold := .Bold in s.flags
+			face: Face = .Print_Mono if mono && type.print else .Mono_Bold if mono && bold else .Mono if mono else .Semibold if bold else .Regular
 			g.size = type.code_size if mono && s.level == 0 else type.sizes[s.level]
+			if len(l.glyphs) == line.first && .Code in s.flags do x += type.code_pad
 			if r == '\t' {
 				g.id = glyph_id(face, ' ')
 				g.w = 4 * g.id.advance * g.size
 			} else {
-				g.id = glyph_id(face, r)
+				g.id = glyph_id_emoji(face, r) if strings.has_prefix(text[i:], "\uFE0F") else glyph_id(face, r)
 				g.w = g.id.advance * g.size
+				if type.tabular && r >= '0' && r <= '9' {
+					spare := (glyph_id(face, '0').advance * g.size - g.w) / 2
+					x += spare
+					g.w += spare
+				}
 			}
 			if len(l.glyphs) > line.first {
 				prev := l.glyphs[len(l.glyphs) - 1]
 				if .Symbol not_in prev.style.flags && prev.size == g.size do x += kerning(prev.id, g.id) * g.size
+				if (.Code in prev.style.flags) != (.Code in s.flags) do x += type.code_pad
 			}
 		}
 		g.x = x
@@ -243,7 +279,17 @@ layout_make :: proc(text: string, styles: []Style, type: Type, width: f32, alloc
 	}
 	line.end = len(text)
 	finish(&l, &line, type)
+	place_pictures(&l, &placed, len(text))
 	return l
+
+	place_pictures :: proc(l: ^Layout, placed: ^int, upto: int) {
+		for placed^ < len(l.pictures) && l.pictures[placed^].at <= upto {
+			p := &l.pictures[placed^]
+			p.y = l.height + PICTURE_GAP
+			l.height += p.size.y + 2 * PICTURE_GAP
+			placed^ += 1
+		}
+	}
 
 	// Scripts written without spaces break anywhere.
 	is_wide :: proc(r: rune) -> bool {return r >= 0x2E80 && r <= 0xFFDC}
@@ -357,7 +403,11 @@ layout_draw :: proc(l: ^Layout, x, y, top, bottom: f32, p: Palette, highlights: 
 			first := gs[j]
 			for j + 1 < len(gs) && (.Code in gs[j + 1].style.flags) do j += 1
 			last := gs[j]
-			fill_round({x + first.x - 2, y + line.baseline - first.size, last.x + last.w - first.x + 4, first.size * 1.3}, 3, p.raised)
+			if l.code_pad > 0 {
+				fill_round({x + first.x - l.code_pad, y + line.baseline - first.size * 0.83, last.x + last.w - first.x + 2 * l.code_pad, first.size * 1.1}, 4, faded(p.ink, 0.08))
+			} else {
+				fill_round({x + first.x - 2, y + line.baseline - first.size, last.x + last.w - first.x + 4, first.size * 1.3}, 3, p.raised)
+			}
 		}
 
 		base := y + line.baseline
@@ -367,9 +417,9 @@ layout_draw :: proc(l: ^Layout, x, y, top, bottom: f32, p: Palette, highlights: 
 				draw_symbol(g, x + g.x, y + line.y, line.h, base, color, p)
 				continue
 			}
-			draw_glyph(g.id, x + g.x, base, g.size, color, .Italic in g.style.flags, .Bold in g.style.flags && g.id.face == .Mono)
+			draw_glyph(g.id, x + g.x, base, g.size, color, .Italic in g.style.flags, .Bold in g.style.flags && (g.id.face == .Mono || g.id.face == .Print_Mono))
 			if .Strike in g.style.flags do fill_rect({x + g.x, base - g.size * 0.3, g.w, 1}, color)
-			if .Underline in g.style.flags do fill_rect({x + g.x, base + 2, g.w, 1}, color)
+			if .Underline in g.style.flags do fill_rect({x + g.x, base + 2, g.w, 1}, faded(color, 0.4))
 		}
 	}
 }
@@ -386,7 +436,7 @@ draw_symbol :: proc(g: Glyph, x, y, h, base: f32, color: rl.Color, p: Palette) {
 	case .Task_Open, .Task_Done:
 		draw_task_box(x + 7 * u, cy, 6 * u, g.style.symbol == .Task_Done, color, accent, p.paper)
 	case .Quote:
-		fill_rect({x, y, 4 * u, h}, accent)
+		fill_rect({x, y + 3.5 * u, 4.5 * u, 19 * u}, accent)
 	case .Rule:
 		for i in 0 ..< 3 do fill_circle(x + (3 + f32(i) * 10) * u, cy, 1.6 * u, color)
 	}
