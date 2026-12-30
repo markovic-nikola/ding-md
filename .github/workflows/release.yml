@@ -1,5 +1,5 @@
 # A pushed tag v<version>: builds the release with scripts/release.sh (which checks the tag
-# matches Cargo.toml's version), publishes it on GitHub with its notes from CHANGELOG.md, and
+# matches src/about.odin's version), publishes it on GitHub with its notes from CHANGELOG.md, and
 # adds its .deb to Ding's apt repository.
 name: Release
 
@@ -10,14 +10,11 @@ on:
 permissions:
   contents: write
 
-env:
-  CARGO_TERM_COLOR: always
-
 jobs:
   release:
     name: Build and publish
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
 

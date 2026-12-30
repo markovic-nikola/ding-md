@@ -1,9 +1,19 @@
 # Changelog
 
 What changed in each release of Ding. `scripts/release.sh` takes the notes for a release from
-here, so every version in Cargo.toml needs a section before it ships.
+here, so every version in src/about.odin needs a section before it ships.
 
 ## Unreleased
+
+Ding is written anew, in Odin instead of Rust. It looks and works as before, and keeps your settings, recent files, added words and draft.
+
+- The download is about 1.5 MB instead of 21 MB, and 4 MB installed instead of 55 MB.
+- Text in the preview can be selected and copied, and local pictures show there.
+- Screen readers read the document, not only the controls around it.
+- In Live mode each paragraph takes its own direction, right to left or left to right, and not that of the document's first letter.
+- Code in an exported PDF has its colours, and pages end between lines, so nothing is cut through.
+- A picture inside a link, such as a badge, reads as a link.
+- Ding draws with OpenGL 3.3 and no longer needs Vulkan.
 
 ## 0.2.2 (2026-12-22)
 

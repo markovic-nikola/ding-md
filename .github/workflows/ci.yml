@@ -1,4 +1,4 @@
-# Every push to main and every pull request: the tests, clippy, and the packages a release would
+# Every push to main and every pull request: the tests, and the packages a release would
 # ship, built by the release's own script, so packaging breaks here rather than at a tag.
 name: CI
 
@@ -8,20 +8,17 @@ on:
   pull_request:
     branches: [main]
 
-env:
-  CARGO_TERM_COLOR: always
-
 jobs:
   check:
-    name: Test, lint and package
+    name: Test and package
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
 
       - uses: ./.github/actions/setup
 
-      - name: Test, lint and package
+      - name: Test and package
         run: scripts/release.sh --no-tag
 
       - name: Keep the packages

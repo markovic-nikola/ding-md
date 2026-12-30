@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/markovic-nikola/ding-md/actions/workflows/ci.yml/badge.svg)](https://github.com/markovic-nikola/ding-md/actions/workflows/ci.yml)
 
-A modern, minimal Markdown viewer and editor for Linux, built in Rust on [Rune](https://github.com/anomalyco/rune).
+A modern, minimal Markdown viewer and editor for Linux, written in [Odin](https://odin-lang.org) on [raylib](https://www.raylib.com).
 
 ![Ding in Live mode: the Markdown source shown as the finished page](assets/screenshots/live-light.png)
 
@@ -33,50 +33,57 @@ sudo apt install ./ding-md_*_amd64.deb
 
 The `.tar.gz` holds `usr/bin/ding` and its desktop entry and icon, laid out to copy under `/usr` or `~/.local`.
 
-## Run
+Ding draws with OpenGL 3.3 and runs on X11 and Wayland. It uses the desktop's own tools and libraries where they are there: `zenity` for file dialogs, `fc-match` for fonts, HarfBuzz and FriBidi for Arabic, Hebrew, Indic scripts and joined emoji, Hunspell for spelling, GDK-PixBuf for picture formats raylib doesn't read, D-Bus for screen readers and for composing Chinese, Japanese and Korean through ibus or fcitx, and `xdg-open` and `xdg-mime`.
+
+## Build
+
+Needs Odin, at the version `.github/actions/setup/action.yml` pins, a C compiler, `curl`, `unzip`, and the headers GLFW is built with. On Debian and Ubuntu:
 
 ```sh
-cargo run -- path/to/file.md
+sudo apt install libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxext-dev libwayland-dev libxkbcommon-dev
 ```
 
-Without a file it opens an empty, untitled document. The first build fetches Rune and the pinned toolchain (see `rust-toolchain.toml`), so it takes a few minutes.
+The first build downloads GLFW's source, which opens the window on X11 and Wayland: the GLFW inside raylib knows only X11.
+
+```sh
+scripts/build.sh          # build/ding
+scripts/build.sh debug    # build/ding-debug
+scripts/build.sh test
+build/ding path/to/file.md
+```
+
+Without a file it opens the last one, or an empty, untitled document. `$ODIN` names the compiler when it isn't on the `PATH`.
 
 ## Install from source
-
-Packaging uses Rune's CLI. Install it once, at the Rune revision `Cargo.toml` pins:
-
-```sh
-cargo install --locked --git https://github.com/anomalyco/rune --rev <rev> rune-cli
-```
 
 **For your user, no root:** builds a release and puts the binary, desktop entry and icon under `~/.local`, so Ding shows up in your app launcher and in "Open With" for `.md` files.
 
 ```sh
-scripts/install.sh
-scripts/install.sh --uninstall
+scripts/package.sh install
+scripts/package.sh uninstall
 ```
 
-**As packages:** the release script without its tag (see Release) writes the `.deb` and `.tar.gz` to `dist/<version>/`.
+**As packages:** writes the `.deb` and `.tar.gz` to `dist/<version>/`.
 
 ```sh
-scripts/release.sh --no-tag
+scripts/package.sh bundle
 sudo apt install ./dist/*/ding-md_*_amd64.deb
 ```
 
 Once installed, file managers list Ding under "Open With" for Markdown files. To have Ding open them on a double-click, choose **Open Markdown files with Ding** in the File menu; it shows only while another app is the default.
 
-Name, app ID, icon, categories and file types live in one place: `[package.metadata.rune.bundle]` in `Cargo.toml`. The bundler generates the desktop entry from it, and `build.rs` passes the name, ID and MIME types to the app.
+Name, version, app ID, categories and file types live in one place, `src/about.odin`; `scripts/package.sh` makes the desktop entry and the packages from it.
 
 ## Release
 
-The version lives in `Cargo.toml`, and each version has a section in [CHANGELOG.md](CHANGELOG.md); `ding --version` and the foot of the File menu show it. To release, raise the version, move the Unreleased notes under a heading for it, commit, then:
+The version lives in `src/about.odin`, and each version has a section in [CHANGELOG.md](CHANGELOG.md); `ding --version` and the foot of the File menu show it. To release, raise the version, move the Unreleased notes under a heading for it, commit, then:
 
 ```sh
 scripts/release.sh
 scripts/release.sh --no-tag
 ```
 
-It refuses an uncommitted tree or a version without notes, runs the tests and clippy, and writes `dist/<version>/`: the `.tar.gz`, the `.deb`, `SHA256SUMS`, `NOTES.md` and `THIRD_PARTY_LICENSES.md`. That last one, from `scripts/notices.py`, holds the notices of every library built in, as their licences ask; it also goes inside both packages with Ding's LICENSE, under `usr/share/ding-md/`. Then it tags `v<version>` locally (`--no-tag` skips that, to try a release out). Pushing the tag publishes the release: GitHub Actions builds it again with the same script and creates the GitHub release with those files and the notes.
+It refuses an uncommitted tree or a version without notes, runs the tests, and has `scripts/package.sh` write `dist/<version>/`: the `.tar.gz`, the `.deb`, `SHA256SUMS`, `NOTES.md` and `THIRD_PARTY_LICENSES.md`. That last one holds the notices of every library and font built in, as their licences ask; it also goes inside both packages with Ding's LICENSE, under `usr/share/ding-md/`. Then it tags `v<version>` locally (`--no-tag` skips that, to try a release out). Pushing the tag publishes the release: GitHub Actions builds it again with the same script and creates the GitHub release with those files and the notes.
 
 ```sh
 git push origin main v<version>
@@ -91,7 +98,7 @@ gpg --armor --export-secret-keys "Ding apt repository" | gh secret set APT_GPG_P
 
 Keep a backup of that key: users trust it, and a new one means everyone adds the repository again. After the first release that publishes `gh-pages`, turn on GitHub Pages for it (Settings, Pages, deploy from the `gh-pages` branch, root).
 
-On every push to `main` and every pull request, CI runs the same script with `--no-tag`, so the tests, clippy and packaging all have to pass, and keeps the packages for two weeks as a download from the run. Both workflows share their setup, in `.github/actions/setup/`.
+On every push to `main` and every pull request, CI runs the same script with `--no-tag`, so the tests and packaging have to pass, and keeps the packages for two weeks as a download from the run. Both workflows share their setup, in `.github/actions/setup/`.
 
 ## Use
 
@@ -117,7 +124,7 @@ On every push to `main` and every pull request, CI runs the same script with `--
 | Bigger / smaller / actual size text  | Ctrl+= / Ctrl+- / Ctrl+0 |
 | Close                                | Ctrl+W, Ctrl+Q           |
 
-**Write** shows the Markdown source. **Live**, where Ding opens, shows it as the formatted page while you type: the syntax disappears, except on the line you're editing, and a toolbar adds or removes headings, emphasis, links, lists, quotes and code. **Split** puts the source beside the preview, and **Read** shows the preview alone.
+**Write** shows the Markdown source. **Live**, where Ding opens, shows it as the formatted page while you type: the syntax disappears, except on the line you're editing, and a toolbar adds or removes headings, emphasis, links, lists, quotes and code. **Split** puts the source beside the preview, and **Read** shows the preview alone, with local pictures; its text can be selected and copied.
 
 In Live, clicking a task's circle ticks it off, table header rows are bold, and images from local files show under their line, fitted to the text column (web images stay as their alt text). Relative image paths are read from the document's folder.
 
@@ -145,71 +152,48 @@ Ding checks the open file every couple of seconds. If another program changed it
 
 An untitled document's text is kept as a draft while you type. If Ding stops without asking (a crash, a power cut), the next launch brings it back. Saving it or choosing Don't save removes the draft.
 
-**Export:** the File menu exports the document as a web page or a PDF, in Read mode's type and Ding's colours. The web page carries its local pictures inside it and follows the reader's light or dark setting; the PDF is A4 with numbered pages, with code in IBM Plex Mono as in the editor. Exports run in the background, and a notice offers to open the result. From a terminal, the extension picks the format:
+**Export:** the File menu exports the document as a web page or a PDF, in Read mode's type and Ding's colours. The web page carries its local pictures inside it and follows the reader's light or dark setting; the PDF is A4 with numbered pages that end between lines, with code in IBM Plex Mono. Exports run in the background, and a notice offers to open the result. From a terminal, the extension picks the format:
 
 ```sh
 ding notes.md --export notes.pdf
 ding notes.md --export notes.html
 ```
 
-**Long documents:** in Split mode, a document over about 20 KB previews at the first pause in typing rather than on every key, so typing stays quick. To measure typing speed in each mode, run `cargo test --release big_document_timing -- --ignored --nocapture`.
+**Scale:** everything is drawn at the scale the desktop asks for: on Wayland the window's own, on X11 `Xft.dpi`, checked again whenever you come back to the window. `--scale 1.5` overrides it.
+
+**Long documents:** in Split mode, a document over about 20 KB previews at the first pause in typing rather than on every key, so typing stays quick.
 
 Drop a Markdown file on the window to open it (a picture goes into the document instead). Ding reopens the last file, mode, window size and view settings when started without a file. They are kept in `~/.config/md.ding.Ding/`, `prefs.json` beside `draft.md`.
 
-## Check the UI headlessly
+## Draw the UI to a picture
 
-Debug builds include Rune's headless tooling, which renders to PNG without a display:
+`--snap` draws a scene to a PNG without showing a window (it still needs a display, such as Xvfb's); `--help` lists the scenes, which are defined in `src/main.odin`.
 
 ```sh
-cargo run -- --snap out.png --scene sample --theme dark
-cargo run -- --list-scenes
+build/ding --snap out.png --scene split --theme dark
 ```
 
-Scenes are defined in `src/main.rs`: `sample` in the default Live mode, `write`, `split`, `read`, `unsaved`, `conflict`, `outline`, `focus`, `focus-write`, `zoom`, `view-menu`, `file-menu` and `find-options`.
-
-The README's screenshots come from these scenes at twice the size:
+The README's screenshots are scenes at twice the size:
 
 ```sh
-cargo run -- --snap assets/screenshots/live-light.png --scene sample --theme light --settle --scale 2
-cargo run -- --snap assets/screenshots/live-dark.png --scene sample --theme dark --settle --scale 2
-cargo run -- --snap assets/screenshots/split.png --scene split --theme light --settle --scale 2
+build/ding --snap assets/screenshots/live-light.png --scene sample --theme light --scale 2
+build/ding --snap assets/screenshots/live-dark.png --scene sample --theme dark --scale 2
+build/ding --snap assets/screenshots/split.png --scene split --theme light --scale 2
 ```
 
 ## Layout
 
-- `src/main.rs`: startup, command line (file, `--export`, `--version`), test scenes
-- `src/app.rs`: state, files, shortcuts, autosave, unsaved-changes guard
-- `src/session.rs`: what Ding remembers between launches: settings, recent files, the draft
-- `src/keys.rs`: shortcuts that menus also show, each defined once
-- `src/export.rs`: export to HTML and PDF, both from one HTML rendering
-- `src/preview.rs`: what the preview shows, holding still while you type in a long document
-- `src/desktop.rs`: whether Ding opens Markdown files by default, and making it so
-- `src/find.rs`: find and replace, and its bar
-- `src/outline.rs`: the outline sidebar
-- `src/pictures.rs`: loading the images Live mode shows
-- `src/doc.rs`: the document model (path, text, dirty state, derived marks and word count)
-- `src/marks.rs`: finds Markdown syntax and what it means, for both Write and Live
-- `src/live.rs`: Live mode, which hides the syntax and styles the words
-- `src/format.rs`: formatting commands, each one undoable edit
-- `src/typing.rs`: help while typing: lists, Tab in tables, pasted links and pictures
-- `src/toolbar.rs`: Live mode's toolbar and the formatting shortcuts
-- `src/theme.rs`: the palette and type, the single source for every colour and size
-- `src/view.rs`: the UI
-- `src/flows.rs`: tests that run the whole app in-process, without a window
-- `assets/icon.svg`: the app icon
-- `assets/screenshots/`: the README's pictures, from the `sample` and `split` scenes
-- `scripts/install.sh`: per-user install from the bundler's output
-- `scripts/release.sh`: checks, bundles and tags a release
-- `scripts/build-apt-repo.sh`: the signed apt repository a release publishes
-- `scripts/notices.py`: the licence notices of the libraries built into Ding
-- `.github/`: CI on every push, and the release and apt repository built and published from a pushed tag
-- `CHANGELOG.md`: what changed in each release
-- `odin/`: an experimental version of Ding in Odin, with its own README
+There is no UI toolkit underneath, so the text layout, editor, preview and controls are all here. Each file in `src/` opens with what it does:
 
-## Updating Rune
+- **The app:** `main` (startup, command line, scenes), `app` (state, files, shortcuts, autosave), `view` (the window's contents), `menu`, `toolbar`, `find`, `session` (settings, recent files, the draft), `about` (name, version and packaging)
+- **The document:** `doc` (text, selection, undo), `marks` (Markdown's syntax and what it means), `format` and `typing` (what commands and keys change), `spell`
+- **Preview and export:** `blocks` (the document read into blocks), `preview`, `highlight` (colours for code), `export` (HTML), `pdf`
+- **Text and drawing:** `layout`, `shape` (scripts that join or run right to left), `fonts`, `emoji`, `pictures`, `canvas`, `anim`, `theme` (every colour and size), `ui` (input and controls)
+- **The desktop:** `window` and `wayland.c`, `scale`, `dialog` (file dialogs and the default app), `compose` (keys and input methods), `access` (screen readers), `dbus`
+- **Tests:** `ding_test`, and `flows_test`, which runs the whole app without a window
 
-Rune is pre-release. Both Rune lines in `Cargo.toml` pin the same `rev`; bump them together, and match `rust-toolchain.toml` to the `rust-toolchain.toml` of Rune at that revision.
+Beside it, `assets/` has the icon, fonts, sample document and screenshots; `scripts/` builds, packages and releases Ding, and builds the signed apt repository a release publishes; `.github/` has CI and the release workflow; and `CHANGELOG.md` says what changed in each release.
 
 ## Licence
 
-Ding is released under the [MIT licence](LICENSE). It is built on [Rune](https://github.com/anomalyco/rune), whose bundled fonts, Inter and IBM Plex Mono, are under the SIL Open Font License. Ding carries its own copy of IBM Plex Mono in `assets/fonts/`, with its licence, for code in exported PDFs. Each release's `THIRD_PARTY_LICENSES.md` lists every library and font built in.
+Ding is released under the [MIT licence](LICENSE). It is built with [Odin](https://odin-lang.org)'s libraries, [raylib](https://www.raylib.com), [GLFW](https://www.glfw.org) and [stb_truetype](https://github.com/nothings/stb). Inter and IBM Plex Mono, in `assets/fonts/` with their licences, are under the SIL Open Font License. Each release's `THIRD_PARTY_LICENSES.md` lists every library and font built in.

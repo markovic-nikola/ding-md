@@ -1,4 +1,0 @@
-[toolchain]
-# Must match rust-toolchain.toml of the Rune revision pinned in Cargo.toml.
-channel = "1.99.1"
-components = ["clippy", "rustfmt"]

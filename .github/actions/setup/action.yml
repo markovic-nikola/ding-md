@@ -1,8 +1,8 @@
-# Everything a Ding build needs on an Ubuntu runner: the libraries Rune builds against, Vulkan's
-# software driver for the tests, the pinned toolchain, a build cache, and Rune's CLI at the
-# revision Cargo.toml pins (for `rune bundle`). ci.yml and release.yml both start here.
+# Everything a Ding build and its tests need on an Ubuntu runner: the headers GLFW is built with, the
+# libraries and fonts Ding looks for when it runs, and Odin at the version pinned here. ci.yml and
+# release.yml both start here.
 name: Set up a Ding build
-description: System packages, the pinned Rust toolchain, a cargo cache and Rune's CLI.
+description: System packages and the pinned Odin compiler.
 runs:
   using: composite
   steps:
@@ -10,33 +10,19 @@ runs:
       shell: bash
       run: |
         sudo apt-get update
-        sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev
+        sudo apt-get install -y --no-install-recommends \
+          libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxext-dev libwayland-dev libxkbcommon-dev \
+          fontconfig fonts-dejavu-core fonts-noto-core fonts-noto-color-emoji \
+          libharfbuzz0b libfribidi0 libhunspell-1.7-0 hunspell-en-us libgdk-pixbuf-2.0-0
 
-    - name: Install the Rust toolchain from rust-toolchain.toml
+    - name: Install Odin
       shell: bash
-      run: rustup toolchain install
-
-    # One cache for CI and releases, saved only from main: a tag's run can read main's cache, but
-    # nothing can read a tag's, so saving one would only take up space.
-    - uses: Swatinem/rust-cache@v2
-      with:
-        shared-key: ding
-        save-if: ${{ github.ref == 'refs/heads/main' }}
-        cache-on-failure: true
-
-    - name: Find the pinned Rune revision
-      id: rune
-      shell: bash
-      run: echo "rev=$(sed -n 's/^rune = .*rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
-
-    - name: Cache Rune's CLI
-      id: rune-cli
-      uses: actions/cache@v5
-      with:
-        path: ~/.cargo/bin/rune
-        key: rune-cli-${{ runner.os }}-${{ steps.rune.outputs.rev }}
-
-    - name: Install Rune's CLI
-      if: steps.rune-cli.outputs.cache-hit != 'true'
-      shell: bash
-      run: cargo install --locked --git https://github.com/anomalyco/rune --rev "${{ steps.rune.outputs.rev }}" rune-cli
+      env:
+        ODIN_URL: https://github.com/odin-lang/Odin/releases/download/dev-2026-12a/odin-linux-amd64-dev-2026-12a-christmas.tar.gz
+        ODIN_SHA256: 891edd28dd430925b1d22de0d73e731eb9a74d049bf16ee50244e970b94c00c3
+      run: |
+        curl -fsSL -o "$RUNNER_TEMP/odin.tar.gz" "$ODIN_URL"
+        echo "$ODIN_SHA256  $RUNNER_TEMP/odin.tar.gz" | sha256sum -c
+        mkdir "$RUNNER_TEMP/odin"
+        tar -xzf "$RUNNER_TEMP/odin.tar.gz" -C "$RUNNER_TEMP/odin" --strip-components=1
+        echo "$RUNNER_TEMP/odin" >> "$GITHUB_PATH"
