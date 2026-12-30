@@ -77,6 +77,7 @@ FALLBACK_PATHS := [?]string{"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "
 Face_Data :: struct {
 	info:            Font_Info,
 	data:            []u8,
+	number:          int, // which of the faces in the file it is
 	embeds:          bool, // whether a PDF can carry the file
 	bold:            bool, // a fallback for bold text
 	em:              f32, // font units to ems
@@ -89,6 +90,9 @@ Glyph_Id :: struct {
 	index:   i32,
 	advance: f32, // in ems
 }
+
+// Draws nothing and takes no room.
+NOTHING :: Glyph_Id{face = .Emoji}
 
 faces: [Face]Face_Data
 // Each thread keeps its own: an export measures text while the window does too.
@@ -178,7 +182,7 @@ load_face :: proc(face: Face, data: []u8, index := 0) -> bool {
 	ascent, descent, gap: c.int
 	GetFontVMetrics(&f.info, &ascent, &descent, &gap)
 	f.ascent, f.descent = f32(ascent) * f.em, -f32(descent) * f.em
-	f.data, f.loaded = data, true
+	f.data, f.number, f.loaded = data, index, true
 	return true
 }
 
@@ -204,6 +208,10 @@ glyph_id :: proc(face: Face, r: rune) -> Glyph_Id {
 	if glyph_ids == nil do glyph_ids = make(map[u64]Glyph_Id, runtime.heap_allocator())
 	glyph_ids[key] = g
 	return g
+}
+
+face_has :: proc(face: Face, r: rune) -> bool {
+	return FindGlyphIndex(&faces[face].info, c.int(r)) != 0
 }
 
 // `r` as a picture, for one followed by the character that asks for that.
@@ -422,7 +430,17 @@ draw_glyph :: proc(id: Glyph_Id, x, baseline, size: f32, color: rl.Color, italic
 
 // ---- Short strings: the window's own labels ------------------------------------------------
 
+// A label's words set on one line, for text that needs shaping or a caret.
+label_layout :: proc(s: string, face: Face, size: f32) -> Layout {
+	type := Type{face = face, sizes = size, heights = size}
+	return layout_make(s, make([]Style, len(s), context.temp_allocator), type, 0, context.temp_allocator)
+}
+
 text_width :: proc(s: string, face: Face, size: f32) -> (w: f32) {
+	if needs_shaping(s) {
+		l := label_layout(s, face, size)
+		return line_width(&l, l.lines[0])
+	}
 	prev: Glyph_Id
 	for r, i in s {
 		g := glyph_id(face, r)
@@ -436,6 +454,11 @@ text_width :: proc(s: string, face: Face, size: f32) -> (w: f32) {
 // Draws `s` with its capitals centred on `cy`; returns where it ends.
 draw_text :: proc(s: string, x, cy: f32, face: Face, size: f32, color: rl.Color, italic := false) -> f32 {
 	x := x
+	if needs_shaping(s) {
+		l := label_layout(s, face, size)
+		for g in l.glyphs do draw_glyph(g.id, x + g.x + g.dx, cy + 0.36 * size - g.dy, size, color, italic)
+		return x + line_width(&l, l.lines[0])
+	}
 	prev: Glyph_Id
 	for r, i in s {
 		g := glyph_id(face, r)

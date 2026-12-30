@@ -3,10 +3,10 @@ package ding
 // Drawing in points, one frame's input, and the few controls the window needs. Controls are drawn
 // and answered in the same call: `button` returns true when it was clicked.
 
+import "core:c/libc"
 import "core:hash"
 import "core:math"
 import "core:strings"
-import "core:unicode/utf8"
 import rl "vendor:raylib"
 
 Rect :: rl.Rectangle
@@ -114,12 +114,12 @@ ui: struct {
 	wheel:                   f32,
 	down, pressed, released: bool,
 	right_pressed:           bool,
+	middle_pressed:          bool,
 	shift:                   bool,
 	clicks:                  int, // 1, 2 or 3 for a single, double or triple click
 	last_click:              f64,
 	last_click_at:           [2]f32,
-	keys:                    [dynamic]Key_Press,
-	typed:                   [dynamic]u8,
+	keys:                    [dynamic]Key_Press, // for menus; the rest gets them from `compose_apply`, among the text
 	active:                  Id, // the control the mouse went down on
 	focus:                   Id, // the button the keyboard is on, if any
 	fired:                   Id, // the one Return or Space pressed in this frame
@@ -153,13 +153,9 @@ wake :: proc(at: f64) {
 	if ui.wake_at == 0 || at < ui.wake_at do ui.wake_at = at
 }
 
-@(private = "file")
-REPEATING := [?]rl.KeyboardKey{.LEFT, .RIGHT, .UP, .DOWN, .BACKSPACE, .DELETE, .ENTER, .KP_ENTER, .TAB, .PAGE_UP, .PAGE_DOWN, .Z, .Y, .G, .V, .EQUAL, .MINUS}
-
 // Reads what happened since the last frame; true when anything did.
 ui_read_input :: proc() -> (active: bool) {
 	clear(&ui.keys)
-	clear(&ui.typed)
 	mouse := rl.GetMousePosition() / ui_scale
 	active = mouse != ui.mouse
 	ui.mouse = mouse
@@ -168,38 +164,24 @@ ui_read_input :: proc() -> (active: bool) {
 	ui.pressed = rl.IsMouseButtonPressed(.LEFT)
 	ui.released = rl.IsMouseButtonReleased(.LEFT)
 	ui.right_pressed = rl.IsMouseButtonPressed(.RIGHT)
+	ui.middle_pressed = rl.IsMouseButtonPressed(.MIDDLE)
 	ui.shift = rl.IsKeyDown(.LEFT_SHIFT) || rl.IsKeyDown(.RIGHT_SHIFT)
-	active ||= ui.wheel != 0 || ui.down || ui.released || ui.right_pressed
+	active ||= ui.wheel != 0 || ui.down || ui.released || ui.right_pressed || ui.middle_pressed
 	if ui.pressed {
 		now := now_seconds()
 		near := abs(mouse.x - ui.last_click_at.x) < 4 && abs(mouse.y - ui.last_click_at.y) < 4
 		ui.clicks = ui.clicks % 3 + 1 if near && now - ui.last_click < 0.4 else 1
 		ui.last_click, ui.last_click_at = now, mouse
 	}
-	for key := rl.GetKeyPressed(); key != .KEY_NULL; key = rl.GetKeyPressed() do add_key(key)
-	for key in REPEATING {
-		if rl.IsKeyPressedRepeat(key) do add_key(key)
+	typed := compose_poll()
+	for event in typed {
+		if k, ok := event.(Key_Press); ok do append(&ui.keys, k)
 	}
-	for r := rl.GetCharPressed(); r != 0; r = rl.GetCharPressed() {
-		bytes, n := utf8.encode_rune(r)
-		append(&ui.typed, ..bytes[:n])
-	}
-	return active || len(ui.keys) > 0 || len(ui.typed) > 0
-
-	add_key :: proc(key: rl.KeyboardKey) {
-		append(&ui.keys, Key_Press {
-			key    = key,
-			letter = key_letter(key),
-			ctrl   = rl.IsKeyDown(.LEFT_CONTROL) || rl.IsKeyDown(.RIGHT_CONTROL),
-			shift  = ui.shift,
-			alt    = rl.IsKeyDown(.LEFT_ALT),
-		})
-	}
+	return active || len(typed) > 0
 }
 
 // Shortcuts follow the letters printed on the keys, so Ctrl+Z is right on a QWERTZ keyboard too. A
 // layout without Latin letters uses the key's place instead.
-@(private = "file")
 key_letter :: proc(key: rl.KeyboardKey) -> u8 {
 	code := i32(key)
 	if code >= '0' && code <= '9' do return u8(code)
@@ -235,11 +217,14 @@ button :: proc(id: Id, r: Rect, p: Palette, help := "", keys := "", focusable :=
 		if help != "" || keys != "" do want_tip(id, r, help, keys)
 	}
 	fill_round(r, 6, faded(p.hover, wash(id, over)))
+	told := access_add(.Button, id, help, r, clicks = true)
+	told.keys = keys
 	if focusable {
+		told.states += {.Focusable}
 		append(&ui.next_order, id)
 		if ui.focus == id do stroke_round({r.x - 1, r.y - 1, r.width + 2, r.height + 2}, 7, 1.5, faded(p.brass, 0.7))
 	}
-	return over && ui.released && ui.active == id || ui.fired == id && focusable
+	return over && ui.released && ui.active == id || ui.fired == id && focusable || access_pressed(id)
 }
 
 @(private = "file")
@@ -286,6 +271,7 @@ fill_panel :: proc(r: Rect, radius: f32, p: Palette) {
 
 text_button :: proc(id: Id, label: string, r: Rect, color: rl.Color, p: Palette, help := "", keys := "") -> bool {
 	clicked := button(id, r, p, help, keys)
+	if help == "" do access_last().name = label
 	draw_text(label, r.x + (r.width - text_width(label, .Medium, CHROME)) / 2, r.y + r.height / 2, .Medium, CHROME, color)
 	return clicked
 }
@@ -361,8 +347,38 @@ clipboard_set :: proc(text: string) {
 clipboard_get :: proc() -> string {
 	raw := rl.GetClipboardText()
 	if raw == nil do return ""
-	text, _ := strings.replace_all(string(raw), "\r\n", "\n", context.temp_allocator)
-	return text
+	return plain_lines(string(raw))
+}
+
+// The text selected last in any window, which the middle button pastes.
+selection_get :: proc() -> string {
+	if on_wayland() {
+		selected := dingSelection()
+		defer libc.free(rawptr(selected))
+		return strings.clone(plain_lines(string(selected)), context.temp_allocator)
+	}
+	raw := glfwGetX11SelectionString()
+	return plain_lines(string(raw)) if raw != nil else ""
+}
+
+// Offers what is selected here to a middle click elsewhere.
+selection_set :: proc(text: string) {
+	if text == "" do return
+	selected := strings.clone_to_cstring(text, context.temp_allocator)
+	if on_wayland() do dingSetSelection(selected)
+	else do glfwSetX11SelectionString(selected)
+}
+
+@(private = "file")
+plain_lines :: proc(text: string) -> string {
+	plain, _ := strings.replace_all(text, "\r\n", "\n", context.temp_allocator)
+	return plain
+}
+
+@(private = "file")
+one_line :: proc(text: string) -> string {
+	line, _ := strings.replace_all(strings.trim_space(text), "\n", " ", context.temp_allocator)
+	return line
 }
 
 // The keys every text box shares: moving, selecting, deleting, the clipboard and undo. Returns
@@ -376,18 +392,18 @@ edit_key :: proc(d: ^Document, k: Key_Press, single_line := false) -> bool {
 	#partial switch k.key {
 	case .LEFT:
 		if lo != hi && !k.shift && !k.ctrl do move(d, lo, k)
-		else do move(d, prev_word(text, d.focus) if k.ctrl else prev_rune(text, d.focus), k)
+		else do move(d, prev_word(text, d.focus) if k.ctrl else prev_char(text, d.focus), k)
 		return true
 	case .RIGHT:
 		if lo != hi && !k.shift && !k.ctrl do move(d, hi, k)
-		else do move(d, next_word(text, d.focus) if k.ctrl else next_rune(text, d.focus), k)
+		else do move(d, next_word(text, d.focus) if k.ctrl else next_char(text, d.focus), k)
 		return true
 	case .BACKSPACE:
-		if lo == hi do lo = prev_word(text, lo) if k.ctrl else prev_rune(text, lo)
+		if lo == hi do lo = prev_word(text, lo) if k.ctrl else prev_deleted(text, lo)
 		doc_delete(d, lo, hi)
 		return true
 	case .DELETE:
-		if lo == hi do hi = next_word(text, hi) if k.ctrl else next_rune(text, hi)
+		if lo == hi do hi = next_word(text, hi) if k.ctrl else next_char(text, hi)
 		doc_delete(d, lo, hi)
 		return true
 	}
@@ -405,7 +421,7 @@ edit_key :: proc(d: ^Document, k: Key_Press, single_line := false) -> bool {
 		}
 	case 'v':
 		pasted := clipboard_get()
-		if single_line do pasted, _ = strings.replace_all(strings.trim_space(pasted), "\n", " ", context.temp_allocator)
+		if single_line do pasted = one_line(pasted)
 		doc_insert(d, pasted)
 	case 'z':
 		if k.shift do doc_redo(d)
@@ -416,6 +432,18 @@ edit_key :: proc(d: ^Document, k: Key_Press, single_line := false) -> bool {
 		return false
 	}
 	return true
+}
+
+// Underlines what an input method is composing, more so the part it is converting.
+draw_composed :: proc(l: ^Layout, d: ^Document, x, y: f32, p: Palette) {
+	range, target := composed_in(d)
+	if range.lo == range.hi do return
+	for line in l.lines[layout_line(l, range.lo):layout_line(l, range.hi) + 1] {
+		under := y + line.baseline + 3
+		for span in line_spans(l, line, max(range.lo, line.start), min(range.hi, line.end)) do fill_rect({x + span.x, under, span.y - span.x, 1}, p.ink)
+		if target.hi <= line.start || target.lo >= line.end do continue
+		for span in line_spans(l, line, max(target.lo, line.start), min(target.hi, line.end)) do fill_rect({x + span.x, under, span.y - span.x, 2}, p.ink)
+	}
 }
 
 // The caret blinks while nothing happens, and stays on after a minute of that.
@@ -429,16 +457,17 @@ caret_shows :: proc() -> bool {
 }
 
 // A one-line text box over a document of its own.
-text_field :: proc(id: Id, d: ^Document, r: Rect, hint: string, focused: bool, p: Palette) -> (wants_focus: bool) {
+text_field :: proc(id: Id, box: Text_Box, d: ^Document, r: Rect, hint: string, focused: bool, p: Palette) -> (wants_focus: bool) {
 	fill_round(r, 6, p.rule)
 	fill_round({r.x + 1, r.y + 1, r.width - 2, r.height - 2}, 5, p.paper)
 	append(&ui.next_order, id)
 	text := doc_text(d)
 	pad: f32 = 10
 	room := r.width - 2 * pad
+	l := label_layout(text, .Medium, CHROME)
+	line := l.lines[0]
 	// Long text slides so the caret stays in the box.
-	slide := max(text_width(text[:d.focus], .Medium, CHROME) - room, 0)
-	x := r.x + pad - slide
+	x := r.x + pad - max(line_x(&l, line, d.focus) - room, 0)
 	if hovering(r) {
 		ui.pointer = .IBEAM
 		if ui.pressed {
@@ -446,27 +475,39 @@ text_field :: proc(id: Id, d: ^Document, r: Rect, hint: string, focused: bool, p
 			wants_focus = true
 		}
 	}
+	if hovering(r) && ui.middle_pressed {
+		wants_focus = true
+		doc_select(d, len(text), len(text))
+		at := line_byte(&l, line, ui.mouse.x - x)
+		doc_select(d, at, at)
+		doc_insert(d, one_line(selection_get()))
+		text = doc_text(d)
+		l = label_layout(text, .Medium, CHROME)
+		line = l.lines[0]
+	}
 	if ui.active == id && ui.down {
-		at := 0
-		for at < len(text) {
-			next := next_rune(text, at)
-			middle := (text_width(text[:at], .Medium, CHROME) + text_width(text[:next], .Medium, CHROME)) / 2
-			if ui.mouse.x - x < middle do break
-			at = next
-		}
+		at := line_byte(&l, line, ui.mouse.x - x)
 		doc_select(d, at if ui.pressed && !ui.shift else d.anchor, at)
 		if ui.pressed && ui.clicks > 1 do doc_select(d, 0, len(text))
 	}
 	clip_begin({r.x + pad - 1, r.y, room + 2, r.height})
 	cy := r.y + r.height / 2
+	told := access_add(.Entry, id, hint, r, clicks = true)
+	told.text, told.origin = box, {x, cy - CHROME / 2}
+	told.states += {.Editable, .Focusable, .Single_Line, .Selectable_Text}
+	wants_focus ||= access_pressed(id)
 	if text == "" do draw_text(hint, x, cy, .Medium, CHROME, p.graphite)
 	if focused {
 		lo, hi := doc_sel(d)
-		x0, x1 := x + text_width(text[:lo], .Medium, CHROME), x + text_width(text[:hi], .Medium, CHROME)
-		fill_rect({x0, cy - 9, x1 - x0, 18}, p.selection)
+		for span in line_spans(&l, line, lo, hi) do fill_rect({x + span.x, cy - 9, span.y - span.x, 18}, p.selection)
 	}
 	draw_text(text, x, cy, .Medium, CHROME, p.ink)
-	if focused && caret_shows() do fill_rect({x + text_width(text[:d.focus], .Medium, CHROME), cy - 8, 1.5, 16}, p.brass)
+	if focused {
+		caret := Rect{x + line_x(&l, line, d.focus), cy - 8, 1.5, 16}
+		draw_composed(&l, d, x, cy + 0.36 * CHROME - line.baseline, p)
+		compose_place(caret)
+		if caret_shows() do fill_rect(caret, p.brass)
+	}
 	clip_end()
 	return
 }

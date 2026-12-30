@@ -38,7 +38,21 @@ Page_Shape :: struct {
 	picture: ^Picture,
 }
 
+// What a part of the page is, for screen readers.
+Page_Node :: struct {
+	role:         Role,
+	parent:       int, // -1 for the page
+	text:         int, // whose words it has, or -1
+	r:            Rect, // for one without
+	name:         string,
+	done:         bool, // a task's box
+	level:        int,
+	place, count: int,
+	cell, size:   [2]int,
+}
+
 Page :: struct {
+	nodes:    [dynamic]Page_Node,
 	texts:    [dynamic]Page_Text,
 	shapes:   [dynamic]Page_Shape,
 	headings: [dynamic]f32, // each heading's top, in the order `headings` lists them
@@ -63,6 +77,7 @@ Setter :: struct {
 	before: string, // for the next text, see Page_Text
 	lead:   string,
 	cols:   int, // how far a copied list marker is indented
+	inside: int, // the node that holds what's set, or -1
 }
 
 // The space before and after each kind of block, at 100%; the larger of two that meet counts.
@@ -97,9 +112,10 @@ Picture_Source :: struct {
 // Everything is allocated with `context.allocator`, which the caller frees as a whole. Images
 // without a picture show their alt text. `print` is for paper.
 page_make :: proc(text: string, width, zoom: f32, pictures := Picture_Source{}, print := false) -> (page: Page) {
-	s := Setter{page = &page, pictures = pictures, type = page_type(zoom), zoom = zoom, first = true}
+	s := Setter{page = &page, pictures = pictures, type = page_type(zoom), zoom = zoom, first = true, inside = -1}
 	s.type.print = print
 	s.type.code_pad = 3.5 * zoom
+	page.nodes = make([dynamic]Page_Node)
 	page.texts = make([dynamic]Page_Text)
 	page.shapes = make([dynamic]Page_Shape)
 	page.headings = make([dynamic]f32)
@@ -139,15 +155,23 @@ set_blocks :: proc(s: ^Setter, blocks: []Block, x, width: f32, in_item: bool) {
 			block_gap(s, QUOTE_MARGIN[0])
 			top := s.y
 			step := 18 * s.zoom
+			rtl := block_rtl(block)
 			s.first = true
-			set_blocks(s, block.children, x + step, width - step, false)
+			held := node_open(s, {role = .Block_Quote}, x, width)
+			set_blocks(s, block.children, x if rtl else x + step, width - step, false)
+			node_close(s, held)
 			s.first = false
-			append(&s.page.shapes, Page_Shape{kind = .Quote, rect = {x, top, 2, s.y - top}})
+			append(&s.page.shapes, Page_Shape{kind = .Quote, rect = {x + width - 2 if rtl else x, top, 2, s.y - top}})
 			s.gap = QUOTE_MARGIN[1] * s.zoom
 		case .List:
 			margin := Margin{ITEM_GAP, ITEM_GAP} if in_item else LIST_MARGIN
+			block_gap(s, margin[0])
+			held := node_open(s, {role = .List}, x, width)
+			defer node_close(s, held)
 			for item, i in block.children {
-				block_gap(s, margin[0] if i == 0 else ITEM_GAP)
+				if i > 0 do block_gap(s, ITEM_GAP)
+				held_item := node_open(s, {role = .List_Item, place = i + 1, count = len(block.children)}, x, width)
+				defer node_close(s, held_item)
 				if i > 0 || in_item do s.before = "\n"
 				set_item(s, item, block.number + i if block.number >= 0 else -1, x, width)
 				s.gap = max(s.gap, ITEM_GAP * s.zoom)
@@ -158,6 +182,53 @@ set_blocks :: proc(s: ^Setter, blocks: []Block, x, width: f32, in_item: bool) {
 		case .Item, .Html:
 		}
 	}
+}
+
+// Starts what holds the nodes of everything set until `node_close`, which takes what this returns.
+@(private = "file")
+node_open :: proc(s: ^Setter, node: Page_Node, x, width: f32) -> (outside: int) {
+	node := node
+	node.parent, node.text, node.r = s.inside, -1, {x, s.y, width, 0}
+	append(&s.page.nodes, node)
+	outside = s.inside
+	s.inside = len(s.page.nodes) - 1
+	return
+}
+
+@(private = "file")
+node_close :: proc(s: ^Setter, outside: int) {
+	r := &s.page.nodes[s.inside].r
+	r.height = s.y - r.y
+	s.inside = outside
+}
+
+// Describes the page to a screen reader, its corner at (x, y).
+page_tell :: proc(page: ^Page, x, y: f32, pane: Rect) {
+	if !access_making() do return
+	// A node comes after the one that holds it, and before the next that isn't in it.
+	open := make([dynamic]int, context.temp_allocator)
+	for node, i in page.nodes {
+		for len(open) > 0 && open[len(open) - 1] != node.parent {
+			pop(&open)
+			access_close()
+		}
+		r, name := node.r, node.name
+		if node.text >= 0 && node.text < len(page.texts) {
+			t := &page.texts[node.text]
+			r, name = {t.x, t.y, t.layout.width, t.layout.height}, text_shown(t, {0, len(t.text)})
+		}
+		r.x += x
+		r.y += y
+		told := access_open(node.role, id("page", i), name, r)
+		append(&open, i)
+		if r.y > pane.y + pane.height || r.y + r.height < pane.y do told.states -= {.Showing}
+		told.level, told.place, told.count, told.cell, told.size = node.level, node.place, node.count, node.cell, node.size
+		if node.role == .Check_Box {
+			told.states += {.Checkable, .Read_Only}
+			if node.done do told.states += {.Checked}
+		}
+	}
+	for _ in open do access_close()
 }
 
 // Moves down by the larger of the last block's space after and this one's space before.
@@ -185,6 +256,9 @@ set_paragraph :: proc(s: ^Setter, text: string, x, width, before: f32) {
 			}
 			block_gap(s, PICTURE_MARGIN[0])
 			append(&s.page.shapes, Page_Shape{.Picture, {x, s.y, size.x, size.y}, picture})
+			alt := text[m.lo + 2:m.hi]
+			alt = alt[:max(strings.index(alt, "]("), 0)]
+			append(&s.page.nodes, Page_Node{role = .Image, parent = s.inside, text = -1, name = alt, r = {x, s.y, size.x, size.y}})
 			s.y += size.y
 			s.gap = PICTURE_MARGIN[1] * s.zoom
 			from = m.hi
@@ -199,6 +273,8 @@ set_paragraph :: proc(s: ^Setter, text: string, x, width, before: f32) {
 // One list item with everything in it. `number` is -1 for a bullet.
 @(private = "file")
 set_item :: proc(s: ^Setter, item: Block, number: int, x, width: f32) {
+	rtl := block_rtl(item)
+	first_shape, first_text := len(s.page.shapes), len(s.page.texts)
 	u := s.zoom * 1.15
 	step := 32 * u
 	line_h := s.type.heights[0]
@@ -207,6 +283,7 @@ set_item :: proc(s: ^Setter, item: Block, number: int, x, width: f32) {
 	if number >= 0 {
 		label := fmt.aprintf("%d.", number)
 		sign = fmt.aprintf("%s ", label)
+		if rtl do label = fmt.aprintf("\u200F%s", label)
 		styles := make([]Style, len(label))
 		set_tone(styles, .Muted)
 		type := s.type
@@ -216,6 +293,7 @@ set_item :: proc(s: ^Setter, item: Block, number: int, x, width: f32) {
 	} else if item.task != .None {
 		done := item.task == .Done
 		sign = "- [x] " if done else "- [ ] "
+		append(&s.page.nodes, Page_Node{role = .Check_Box, parent = s.inside, text = len(s.page.texts), done = done, r = {x, s.y, step, line_h}})
 		append(&s.page.shapes, Page_Shape{kind = .Task_Done if done else .Task_Open, rect = {x + 9 * u, s.y + (line_h - 16 * u) / 2, 16 * u, 16 * u}})
 	} else {
 		append(&s.page.shapes, Page_Shape{kind = .Bullet, rect = {x + 16 * u, cy, 2.1 * u, 0}})
@@ -225,10 +303,35 @@ set_item :: proc(s: ^Setter, item: Block, number: int, x, width: f32) {
 	s.cols += 2 if number < 0 else len(sign)
 	top := s.y
 	s.first = true
-	set_blocks(s, item.children, x + step, width - step, true)
+	if rtl do mirror(s, first_shape, first_text, x, width)
+	set_blocks(s, item.children, x if rtl else x + step, width - step, true)
 	s.first = false
 	s.cols, s.lead = cols, ""
 	if s.y == top do s.y += line_h // an empty item still takes a line
+}
+
+// Which way a block reads, by its first words.
+@(private = "file")
+block_rtl :: proc(block: Block) -> bool {
+	first_letter :: proc(block: Block) -> (rtl, known: bool) {
+		if rtl, known = text_rtl(block.text); known do return
+		for cells in block.rows do for cell in cells do if rtl, known = text_rtl(cell); known do return
+		for child in block.children do if rtl, known = first_letter(child); known do return
+		return
+	}
+	rtl, _ := first_letter(block)
+	return rtl
+}
+
+// Turns what was set since then about the middle of its column, for blocks that read from right to
+// left.
+@(private = "file")
+mirror :: proc(s: ^Setter, first_shape, first_text: int, x, width: f32) {
+	for &shape in s.page.shapes[first_shape:] {
+		r := &shape.rect
+		r.x = 2 * x + width - r.x - (0 if shape.kind == .Bullet else r.width) // a bullet's is its middle
+	}
+	for &t in s.page.texts[first_text:] do t.x = 2 * x + width - t.x - t.layout.width
 }
 
 @(private = "file")
@@ -261,8 +364,10 @@ set_code :: proc(s: ^Setter, text, tag: string, x, width: f32) {
 }
 
 @(private = "file")
-append_text :: proc(s: ^Setter, t: Page_Text) {
-	t := t
+append_text :: proc(s: ^Setter, t: Page_Text, node := Page_Node{role = .Label}) {
+	t, node := t, node
+	node.parent, node.text = s.inside, len(s.page.texts)
+	append(&s.page.nodes, node)
 	t.before, t.lead = s.before, s.lead
 	s.before, s.lead = "\n\n", ""
 	append(&s.page.texts, t)
@@ -300,15 +405,20 @@ set_table :: proc(s: ^Setter, table: Block, x, width: f32) {
 		for &w in widths do w = max(w * shrink, 40)
 		total = width
 	}
+	first_shape, first_text := len(s.page.shapes), len(s.page.texts)
 	pad := 6.25 * s.zoom
 	block_gap(s, TABLE_MARGIN[0])
-	for cells in rows {
+	held := node_open(s, {role = .Table, size = {len(rows), len(widths)}}, x, width)
+	defer node_close(s, held)
+	for cells, row in rows {
+		held_row := node_open(s, {role = .Table_Row}, x, width)
+		defer node_close(s, held_row)
 		s.y += pad
 		cx, tallest := x, s.type.heights[0]
 		for c, col in cells {
 			// A hair wider than measured, so rounding never wraps a cell that fits.
-			l := layout_make(c.text, c.styles, type, widths[col] + 0.5)
-			append_text(s, {layout = l, x = cx + max(widths[col] - l.width, 0) * table.aligns[col], y = s.y, links = c.links, text = c.text})
+			l := layout_make(c.text, c.styles, type, widths[col] + 0.5, flush = false)
+			append_text(s, {layout = l, x = cx + max(widths[col] - l.width, 0) * table.aligns[col], y = s.y, links = c.links, text = c.text}, {role = .Column_Header if row == 0 else .Table_Cell, cell = {row, col}})
 			s.before = "\t"
 			cx += widths[col] + gap
 			tallest = max(tallest, l.height)
@@ -317,6 +427,7 @@ set_table :: proc(s: ^Setter, table: Block, x, width: f32) {
 		s.y += tallest + pad
 		append(&s.page.shapes, Page_Shape{kind = .Rule, rect = {x, s.y, total, 0}})
 	}
+	if block_rtl(table) do mirror(s, first_shape, first_text, x, width)
 	s.gap = TABLE_MARGIN[1] * s.zoom
 }
 
@@ -324,7 +435,7 @@ set_table :: proc(s: ^Setter, table: Block, x, width: f32) {
 set_text :: proc(s: ^Setter, text: string, x, width: f32, level: u8) {
 	styles, links := inline_styles(text, level)
 	l := layout_make(text, styles, s.type, width)
-	append_text(s, {layout = l, x = x, y = s.y, links = links, text = text})
+	append_text(s, {layout = l, x = x, y = s.y, links = links, text = text}, {role = .Heading if level > 0 else .Label, level = int(level)})
 	s.y += l.height
 }
 
@@ -484,12 +595,20 @@ page_copy :: proc(page: ^Page, selection: [2]Page_Place, allocator := context.te
 		range := selected_range(&t, i, lo, hi)
 		if i > lo.text do strings.write_string(&b, t.before)
 		if range.lo == 0 do strings.write_string(&b, t.lead)
-		for line, j in t.layout.lines {
-			for g in line_glyphs(&t.layout, line) {
-				if g.at >= range.lo && g.at < range.hi do strings.write_rune(&b, rune_at(t.text, g.at))
-			}
-			if !line.soft && j + 1 < len(t.layout.lines) && line.end >= range.lo && line.end < range.hi do strings.write_byte(&b, '\n')
+		strings.write_string(&b, text_shown(&t, range))
+	}
+	return strings.to_string(b)
+}
+
+// The words of a text as they show, without their syntax.
+@(private = "file")
+text_shown :: proc(t: ^Page_Text, range: Range) -> string {
+	b := strings.builder_make(context.temp_allocator)
+	for line, j in t.layout.lines {
+		for g in line_glyphs(&t.layout, line) {
+			if g.at >= range.lo && g.at < range.hi && !g.part do strings.write_string(&b, t.text[g.at:g.to])
 		}
+		if !line.soft && j + 1 < len(t.layout.lines) && line.end >= range.lo && line.end < range.hi do strings.write_byte(&b, '\n')
 	}
 	return strings.to_string(b)
 }

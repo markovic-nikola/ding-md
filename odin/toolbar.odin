@@ -32,6 +32,8 @@ TOOLS := [Format]Tool {
 
 draw_toolbar :: proc(app: ^App, text_x: f32, r: Rect, p: Palette) {
 	x := text_x - 7 // the first tool sits over the text's left edge
+	access_open(.Tool_Bar, id("toolbar"), "Formatting", {x, r.y + 6, 13 * 32 + 2 * 19 - 2, 30})
+	defer access_close()
 	for format in Format {
 		tool := TOOLS[format]
 		if format == .Bold || format == .Bullets {
@@ -41,9 +43,13 @@ draw_toolbar :: proc(app: ^App, text_x: f32, r: Rect, p: Palette) {
 		b := Rect{x, r.y + 6, 30, 30}
 		x += 32
 		name := id("tool", int(format))
-		color := tint(name, p.brass if format_active(&app.doc, format) else p.graphite)
+		active := format_active(&app.doc, format)
+		color := tint(name, p.brass if active else p.graphite)
 		// Pressing a tool leaves the caret in the text, so the keyboard doesn't stop here.
 		if button(name, b, p, tool.name, tool.keys, focusable = false) do later(app, .Format, int(format))
+		told := access_last()
+		told.role = .Toggle_Button
+		if active do told.states += {.Pressed}
 		cx, cy := b.x + 15, b.y + 15
 		if tool.face == "" {
 			draw_icon(format, cx - 8, cy - 8, color, p)

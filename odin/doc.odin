@@ -201,6 +201,12 @@ splice :: proc(buf: ^[dynamic]u8, lo, hi: int, text: string) {
 	copy(buf[lo:], text)
 }
 
+// Changes the text in passing: undo knows nothing of it, so it must be put back before any edit.
+doc_overlay :: proc(d: ^Document, lo, hi: int, text: string) {
+	splice(&d.buf, lo, hi, strings.clone(text, context.temp_allocator))
+	doc_derive(d)
+}
+
 // Types `text` over the selection.
 doc_insert :: proc(d: ^Document, text: string, kind := Edit_Kind.Other) {
 	lo, hi := doc_sel(d)
@@ -239,6 +245,31 @@ next_rune :: proc(text: string, at: int) -> int {
 	if at >= len(text) do return len(text)
 	_, n := utf8.decode_rune(text[at:])
 	return at + n
+}
+
+// One step back over a character as the reader sees it: accents and joined emoji go whole.
+prev_char :: proc(text: string, at: int) -> int {
+	to := prev_rune(text, at)
+	if to == 0 || text[to] < utf8.RUNE_SELF do return to
+	start := line_start(text, at)
+	graphemes := utf8.decode_grapheme_iterator_make(text[start:at])
+	for _, grapheme in utf8.decode_grapheme_iterate(&graphemes) do to = start + grapheme.byte_index
+	return to
+}
+
+next_char :: proc(text: string, at: int) -> int {
+	to := next_rune(text, at)
+	if to >= len(text) || text[to] < utf8.RUNE_SELF do return to
+	graphemes := utf8.decode_grapheme_iterator_make(text[at:line_end(text, to)])
+	first, _, _ := utf8.decode_grapheme_iterate(&graphemes)
+	return max(at + len(first), to)
+}
+
+// Where Backspace deletes back to: an accent goes before its letter, but joined emoji go whole.
+prev_deleted :: proc(text: string, at: int) -> int {
+	to := prev_char(text, at)
+	for r in text[to:at] do if is_emoji(r) || r == 0xFE0F || r == 0x20E3 do return to
+	return prev_rune(text, at)
 }
 
 is_word_rune :: proc(r: rune) -> bool {

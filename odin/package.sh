@@ -38,6 +38,10 @@ write_notices() {
 	}
 	notice "Odin (core and vendor libraries)" < "$odin_root/LICENSE"
 	notice "raylib" < "$odin_root/vendor/raylib/LICENSE"
+	notice "GLFW" < build/glfw-*/LICENSE.md
+	for file in build/glfw-*/deps/wayland/*.xml ./*.xml; do
+		sed -n '/<copyright>/,/<\/copyright>/p' "$file" | sed '/copyright>/d; s/^ *//' | notice "Wayland protocol: $(basename "$file" .xml)"
+	done
 	# stb_truetype carries its licence at the end of its source.
 	sed -n '/^This software is available under 2 licenses/,/^-*$/p; /^ALTERNATIVE A/,/^\*\//p' "$odin_root/vendor/stb/src/stb_truetype.h" | sed '/^\*\//d' | notice "stb_truetype"
 	for file in assets/fonts/*-LICENSE.txt ../assets/fonts/*-LICENSE.txt; do
@@ -97,8 +101,8 @@ Version: $VERSION
 Architecture: $(dpkg --print-architecture)
 Maintainer: $(cargo_value copyright)
 Installed-Size: $(du -sk "$out/$name/usr" | cut -f1)
-Depends: libc6, libx11-6, libgl1, libxrandr2, libxinerama1, libxcursor1, libxi6, fontconfig, zenity
-Recommends: libhunspell-1.7-0, hunspell-en-us, libgdk-pixbuf-2.0-0, xdg-utils
+Depends: libc6, libharfbuzz0b, libfribidi0, libx11-6, libgl1, libxrandr2, libxinerama1, libxcursor1, libxi6, fontconfig, zenity
+Recommends: libwayland-client0, libwayland-cursor0, libwayland-egl1, libxkbcommon0, libegl1, libdbus-1-3, libhunspell-1.7-0, hunspell-en-us, libgdk-pixbuf-2.0-0, xdg-utils
 Section: editors
 Priority: optional
 Homepage: $(cargo_value repository)

@@ -4,10 +4,12 @@ package ding
 // the clipboard. Only local files: web addresses stay as their alt text.
 
 import "base:runtime"
+import "core:c/libc"
 import "core:dynlib"
 import "core:fmt"
 import "core:os"
 import "core:path/filepath"
+import "core:slice"
 import "core:strings"
 import "core:sync"
 import "core:thread"
@@ -218,6 +220,12 @@ picture_draw :: proc(p: ^Picture, r: Rect, radius := f32(6)) {
 
 // The picture on the clipboard as a PNG file's bytes, or nil.
 clipboard_picture :: proc() -> []u8 {
+	if on_wayland() {
+		length: uint
+		copied := dingClipboardPicture(&length)
+		defer libc.free(copied)
+		return slice.clone(copied[:length], context.temp_allocator) if copied != nil else nil
+	}
 	image := rl.GetClipboardImage()
 	if image.data == nil do return nil
 	defer rl.UnloadImage(image)

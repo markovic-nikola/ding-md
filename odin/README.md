@@ -4,7 +4,13 @@ An experiment: Ding written again in [Odin](https://odin-lang.org) on raylib, to
 
 ## Build
 
-Needs Odin (made with `dev-2026-12a`) and a C compiler.
+Needs Odin (made with `dev-2026-12a`), a C compiler, `curl`, `unzip`, and the headers GLFW is built with. On Debian and Ubuntu:
+
+```sh
+sudo apt install libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxext-dev libwayland-dev libxkbcommon-dev
+```
+
+The first build downloads GLFW's source, which opens the window on X11 and Wayland: the GLFW inside raylib knows only X11.
 
 ```sh
 ./build.sh          # build/ding
@@ -26,19 +32,18 @@ To install it for yourself, beside the Rust version, as `ding-odin`, or to make 
 ./package.sh bundle
 ```
 
-At run time it uses the desktop's own tools and libraries where they are there: `zenity` for file dialogs, `fc-match` for fonts, Hunspell for spelling, GDK-PixBuf for picture formats raylib doesn't read, and `xdg-open` and `xdg-mime`.
+At run time it uses the desktop's own tools and libraries where they are there: `zenity` for file dialogs, `fc-match` for fonts, HarfBuzz and FriBidi for Arabic, Hebrew, Indic scripts and joined emoji, Hunspell for spelling, GDK-PixBuf for picture formats raylib doesn't read, D-Bus for screen readers and for composing Chinese, Japanese and Korean through ibus or fcitx, and `xdg-open` and `xdg-mime`.
 
 ## What it does
 
-What the Rust version does, with the same keys: see [the main README](../README.md#use). Three things differ on purpose:
+What the Rust version does, with the same keys: see [the main README](../README.md#use). Four things differ on purpose:
 
 - Text in the preview can be selected and copied, and local pictures show there.
 - Code in an exported PDF has its colours.
+- In Live mode each paragraph takes its own direction, right to left or left to right, and not that of the document's first letter.
 - A PDF's pages end between lines, so nothing is cut through or misplaced there; a heading stays with its text, and short code stays whole.
 
-One thing is missing: text is set left to right without shaping, so Arabic and Hebrew don't display properly, and joined emoji such as flags show as their parts.
-
-Everything is drawn at the scale the desktop asks for (`Xft.dpi`), checked again whenever you come back to the window; `--scale 1.5` overrides it.
+Everything is drawn at the scale the desktop asks for: on Wayland the window's own, on X11 `Xft.dpi`, checked again whenever you come back to the window; `--scale 1.5` overrides it.
 
 Settings are kept in `~/.config/md.ding.Ding.odin/`, apart from the Rust version's.
 

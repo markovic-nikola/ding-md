@@ -22,12 +22,20 @@ Item :: struct {
 		Dot,
 	},
 	disabled:            bool,
+	checks:              bool, // it can have a check, now or not
+}
+
+menu_id :: proc(i: int) -> Id {
+	return id("menu-item", i)
 }
 
 menu_items :: proc(app: ^App) -> []Item {
 	items := make([dynamic]Item, context.temp_allocator)
-	action :: proc(label: string, action: Action, checked := false, detail := "") -> Item {
-		return {label = label, action = action, keys = shortcut_label(action), check = .Tick if checked else .None, detail = detail}
+	action :: proc(label: string, action: Action, detail := "") -> Item {
+		return {label = label, action = action, keys = shortcut_label(action), detail = detail}
+	}
+	toggle :: proc(label: string, action: Action, on: bool) -> Item {
+		return {label = label, action = action, keys = shortcut_label(action), check = .Tick if on else .None, checks = true}
 	}
 	LINE :: Item{kind = .Separator}
 	o := &app.settings
@@ -44,13 +52,13 @@ menu_items :: proc(app: ^App) -> []Item {
 		append(&items, LINE, action("Open…", .Open), action("New", .New), LINE)
 		for format in Export do append(&items, Item{label = fmt.tprintf("Export as %v…", format), action = .Export, arg = int(format)})
 	case .View:
-		append(&items, action("Outline", .Outline, o.outline), action("Focus on the paragraph", .Focus_Mode, o.focus))
-		append(&items, action("Check spelling", .Spelling, o.spellcheck), LINE)
+		append(&items, toggle("Outline", .Outline, o.outline), toggle("Focus on the paragraph", .Focus_Mode, o.focus))
+		append(&items, toggle("Check spelling", .Spelling, o.spellcheck), LINE)
 		append(&items, action("Bigger text", .Zoom_In), action("Smaller text", .Zoom_Out))
 		append(&items, action("Actual size", .Zoom_Reset, detail = fmt.tprintf("Now %.0f%%", o.zoom * 100)), LINE)
 		append(&items, Item{label = "Line width", kind = .Label})
 		for width in Width {
-			append(&items, Item{label = fmt.tprint(width), action = .Set_Width, arg = int(width), check = .Dot if o.width == width else .None})
+			append(&items, Item{label = fmt.tprint(width), action = .Set_Width, arg = int(width), checks = true, check = .Dot if o.width == width else .None})
 		}
 	case .Edit:
 		if app.menu_word.hi > app.menu_word.lo {
@@ -62,7 +70,7 @@ menu_items :: proc(app: ^App) -> []Item {
 		lo, hi := doc_sel(focused_text(app))
 		append(&items, Item{label = "Cut", action = .Cut, disabled = lo == hi}, Item{label = "Copy", action = .Copy, disabled = lo == hi})
 		append(&items, Item{label = "Paste", action = .Paste}, Item{label = "Select All", action = .Select_All})
-		append(&items, LINE, Item{label = "Spellcheck", action = .Spelling, check = .Tick if o.spellcheck else .None})
+		append(&items, LINE, Item{label = "Spellcheck", action = .Spelling, checks = true, check = .Tick if o.spellcheck else .None})
 		return items[:]
 	}
 	if app.elsewhere {
@@ -110,6 +118,9 @@ draw_menu :: proc(app: ^App, anchors: [Popup]f32, w, h: f32, answers: bool, p: P
 	r = {clamp(x, 8, max(w - width - 8, 8)), clamp(y, 8, max(h - height - 8, 8)), width, height}
 	fill_panel(r, 6, p)
 
+	access_open(.Menu, id("menu"), "", r)
+	defer access_close()
+
 	step := 0
 	enter := false
 	if answers {
@@ -148,12 +159,24 @@ draw_menu :: proc(app: ^App, anchors: [Popup]f32, w, h: f32, answers: bool, p: P
 		switch item.kind {
 		case .Separator:
 			fill_rect({r.x, row.y + 4, r.width, 1}, p.rule)
+			access_add(.Separator, menu_id(i), "", row)
 			continue
 		case .Label:
 			draw_text(item.label, text_x, row.y + ih / 2, .Regular, MENU_SMALL, p.graphite)
+			access_add(.Label, menu_id(i), item.label, row)
 			continue
 		case .Item:
 		}
+		told := access_add(.Menu_Item, menu_id(i), item.label, row, clicks = !item.disabled)
+		told.description, told.keys = item.detail, item.keys
+		told.states += {.Focusable}
+		if item.disabled do told.states -= {.Enabled, .Sensitive}
+		if item.checks || item.check != .None {
+			told.role = .Radio_Menu_Item if item.action == .Set_Width else .Check_Menu_Item
+			told.states += {.Checkable}
+			if item.check != .None do told.states += {.Checked}
+		}
+		if access_pressed(menu_id(i)) do chosen = i
 		if inside(row) && !item.disabled {
 			ui.pointer = .POINTING_HAND
 			if rl.GetMouseDelta() != {} do app.menu_at = i

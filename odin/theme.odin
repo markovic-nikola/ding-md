@@ -111,6 +111,7 @@ QUIET :: f32(11.5)
 Type :: struct {
 	sizes, heights: [4]f32,
 	code_size:      f32,
+	face:           Face, // of plain words
 	mono:           bool, // everything in monospace: Write mode
 	tabular:        bool, // digits as wide as each other, in tables and list numbers
 	print:          bool, // for paper: code in the face built in, not the desktop's

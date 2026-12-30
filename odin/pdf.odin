@@ -213,7 +213,7 @@ draw_sheet :: proc(w: ^Pdf, b, links: ^strings.Builder, page: ^Page, top, bottom
 @(private = "file")
 draw_words :: proc(w: ^Pdf, b, links: ^strings.Builder, t: ^Page_Text, line: Line, x, y: f32) {
 	p := w.palette
-	glyphs := line_glyphs(&t.layout, line)
+	glyphs := whole_glyphs(&t.layout, line)
 	Look :: struct {
 		face:  Face,
 		size:  f32,
@@ -230,8 +230,9 @@ draw_words :: proc(w: ^Pdf, b, links: ^strings.Builder, t: ^Page_Text, line: Lin
 		for end < len(glyphs) && look_of(t, glyphs[end]) == look do end += 1
 		run := glyphs[i:end]
 		i = end
-		last := run[len(run) - 1]
-		x0, width := x + first.x, last.x + last.w - first.x
+		x0, reach := x + first.x, first.x
+		for g in run do reach = max(reach, g.x + g.w)
+		width := reach - first.x
 		color := tone_color(p, look.style.tone)
 
 		if .Code in look.style.flags {
@@ -256,7 +257,7 @@ draw_words :: proc(w: ^Pdf, b, links: ^strings.Builder, t: ^Page_Text, line: Lin
 		slant: f32 = 0.18 if .Italic in look.style.flags && look.face != .Emoji else 0
 		if .Strike in look.style.flags do fmt.sbprintf(b, "%.2f %.2f %.2f 0.7 re f\n", x0, y + look.size * 0.3, width)
 		if !faces[look.face].embeds {
-			draw_drawn(w, b, look.face, look.size, slant, run, x, y)
+			draw_drawn(w, b, t.text, look.face, look.size, slant, run, x, y)
 			continue
 		}
 		if font.object == 0 {
@@ -267,16 +268,69 @@ draw_words :: proc(w: ^Pdf, b, links: ^strings.Builder, t: ^Page_Text, line: Lin
 		if thick do pen(b, color, look.size * 0.035)
 		fmt.sbprintf(b, "BT /F%d %.3f Tf %d Tr 1 0 %.2f 1 %.3f %.3f Tm [<", int(look.face), look.size, 2 if thick else 0, slant, x0, y)
 		reached := first.x // where the reader's pen is
-		for g in run {
-			if gap := (g.x - reached) / g.size * 1000; math.abs(gap) > 0.5 {
+		for g, n in run {
+			means, ends := meaning(t.text, run, n)
+			if means != "" || g.dy != 0 {
+				strings.write_string(b, ">] TJ ")
+				if means != "" do write_meaning(b, means)
+				fmt.sbprintf(b, "%.2f Ts [<", g.dy)
+			}
+			if gap := (g.x + g.dx - reached) / g.size * 1000; math.abs(gap) > 0.5 {
 				fmt.sbprintf(b, "> %.1f <", -gap)
-				reached = g.x
+				reached = g.x + g.dx
 			}
 			fmt.sbprintf(b, "%04X", g.id.index)
 			reached += g.id.advance * g.size
+			if g.dy != 0 || ends do fmt.sbprintf(b, ">] TJ %s0 Ts [<", "EMC " if ends else "")
 		}
 		strings.write_string(b, ">] TJ ET\n")
 	}
+}
+
+// A line's glyphs from the left, each with all the characters it stands for.
+@(private = "file")
+whole_glyphs :: proc(l: ^Layout, line: Line) -> []Glyph {
+	if !line.mixed && !needs_whole(line_glyphs(l, line)) do return line_glyphs(l, line)
+	out := make([dynamic]Glyph)
+	for g in line_glyphs(l, line) {
+		if g.id != NOTHING || g.part || g.w == 0 || len(out) == 0 {
+			append(&out, g)
+			continue
+		}
+		// Room the last glyph shares with it, for the caret.
+		first := len(out) - 1
+		for out[first].part do first -= 1
+		for &o in out[first:] {
+			o.to = g.to
+			if g.level % 2 == 1 {
+				o.x -= g.w
+				o.dx += g.w
+			}
+		}
+		out[first].w += g.w
+	}
+	slice.stable_sort_by(out[:], proc(a, b: Glyph) -> bool {return a.x < b.x})
+	return out[:]
+
+	needs_whole :: proc(glyphs: []Glyph) -> bool {
+		for g in glyphs do if g.id == NOTHING do return true
+		return false
+	}
+}
+
+// What a glyph and its parts stand for, when that is more than one character; and whether such a
+// group ends with this glyph.
+@(private = "file")
+meaning :: proc(text: string, run: []Glyph, n: int) -> (means: string, ends: bool) {
+	g := run[n]
+	several := g.to > next_rune(text, g.at) && .Symbol not_in g.style.flags
+	if !several do return
+	return "" if g.part else text[g.at:g.to], n + 1 == len(run) || !run[n + 1].part
+}
+
+@(private = "file")
+write_meaning :: proc(b: ^strings.Builder, means: string) {
+	fmt.sbprintf(b, "/Span << /ActualText %s >> BDC ", utf16_hex(means, bom = true))
 }
 
 @(private = "file")
@@ -509,11 +563,14 @@ write_meanings :: proc(w: ^Pdf, meanings: [][2]int, bytes: int) -> int {
 }
 
 @(private = "file")
-draw_drawn :: proc(w: ^Pdf, b: ^strings.Builder, face: Face, size, slant: f32, run: []Glyph, x, y: f32) {
+draw_drawn :: proc(w: ^Pdf, b: ^strings.Builder, text: string, face: Face, size, slant: f32, run: []Glyph, x, y: f32) {
 	font := &w.fonts[face].drawn
 	if font.codes == nil do font.codes = make(map[i32]int)
-	for g in run {
-		if face == .Emoji && g.id.index == 0 do continue
+	for g, n in run {
+		if g.id == NOTHING do continue
+		means, ends := meaning(text, run, n)
+		if means != "" do write_meaning(b, means)
+		defer if ends do strings.write_string(b, "EMC\n")
 		code, known := font.codes[g.id.index]
 		if !known {
 			code = len(font.glyphs)
@@ -521,7 +578,7 @@ draw_drawn :: proc(w: ^Pdf, b: ^strings.Builder, face: Face, size, slant: f32, r
 			append(&font.glyphs, g.id.index)
 			if code % 256 == 0 do append(&font.objects, reserve_object(w))
 		}
-		fmt.sbprintf(b, "BT /F%d_%d %.3f Tf 1 0 %.2f 1 %.3f %.3f Tm <%02X> Tj ET\n", int(face), code / 256, size, slant, x + g.x, y, code % 256)
+		fmt.sbprintf(b, "BT /F%d_%d %.3f Tf 1 0 %.2f 1 %.3f %.3f Tm <%02X> Tj ET\n", int(face), code / 256, size, slant, x + g.x + g.dx, y + g.dy, code % 256)
 	}
 }
 

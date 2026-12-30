@@ -1,18 +1,52 @@
 package ding
 
 // The window's own frame: the header is its title bar, so moving, resizing and the window's buttons
-// are answered here, by asking the window manager.
+// are answered here, by asking the window manager. GLFW, which raylib opens windows with, is built by
+// build.sh, with wayland.c for what it can't do on Wayland.
 
+import "core:c"
+import "core:fmt"
 import "vendor:x11/xlib"
 import rl "vendor:raylib"
 
-foreign import raylib_library "vendor:raylib/linux/libraylib.a"
+foreign import glfw_library "build/glfw.o"
 
 @(default_calling_convention = "c")
-foreign raylib_library {
+foreign glfw_library {
+	dingAppId: cstring
+	dingDrag :: proc(window: rawptr, edge: c.int) ---
+	dingWindowMenu :: proc(window: rawptr) ---
+	dingClipboardPicture :: proc(size: ^uint) -> [^]u8 ---
+	dingSelection :: proc() -> cstring ---
+	dingSetSelection :: proc(text: cstring) ---
+	dingKeySymbol :: proc(scancode: c.int, level_3: ^b32) -> u32 ---
+	glfwInitHint :: proc(hint, value: c.int) ---
+	glfwGetPlatform :: proc() -> c.int ---
+	glfwGetWindowContentScale :: proc(window: rawptr, x, y: ^f32) ---
+	glfwSetKeyCallback :: proc(window: rawptr, callback: Key_Callback) -> Key_Callback ---
+	glfwSetCharCallback :: proc(window: rawptr, callback: Char_Callback) -> Char_Callback ---
+	glfwSetInputMode :: proc(window: rawptr, mode, value: c.int) ---
 	glfwGetX11Display :: proc() -> ^xlib.Display ---
+	glfwGetX11SelectionString :: proc() -> cstring ---
+	glfwSetX11SelectionString :: proc(text: cstring) ---
 	glfwGetCurrentContext :: proc() -> rawptr ---
 	glfwGetX11Window :: proc(window: rawptr) -> xlib.Window ---
+}
+
+Key_Callback :: #type proc "c" (window: rawptr, key, scancode, action, mods: c.int)
+Char_Callback :: #type proc "c" (window: rawptr, letter: rune)
+
+// Whether the window is on Wayland, once it is open; otherwise it's on X11.
+on_wayland :: proc "contextless" () -> bool {
+	WAYLAND :: 0x60003
+	return glfwGetPlatform() == WAYLAND
+}
+
+// Comes before the window opens.
+window_prepare :: proc() {
+	dingAppId = APP_ID
+	WAYLAND_LIBDECOR, DISABLE_LIBDECOR :: 0x53001, 0x38002 // the header is the title bar
+	glfwInitHint(WAYLAND_LIBDECOR, DISABLE_LIBDECOR)
 }
 
 // Room for the three buttons at the header's right end.
@@ -69,7 +103,8 @@ draw_window_buttons :: proc(app: ^App, w: f32, p: Palette) {
 			stroke_line(cx - 5, cy - 5, cx + 5, cy + 5, 1, ink)
 			stroke_line(cx - 5, cy + 5, cx + 5, cy - 5, 1, ink)
 		}
-		if !(over && ui.released && ui.active == name) do continue
+		access_add(.Button, name, fmt.tprint(b), r, clicks = true)
+		if !(over && ui.released && ui.active == name) && !access_pressed(name) do continue
 		switch b {
 		case .Minimize:
 			rl.MinimizeWindow()
@@ -148,6 +183,7 @@ edge_at :: proc(w, h: f32) -> (g: Grip, ok: bool) {
 
 // Names the window after the desktop entry, which gives it its icon and its place in the taskbar.
 window_name_itself :: proc() {
+	if on_wayland() do return // named as it opened
 	display := glfwGetX11Display()
 	if display == nil do return
 	hint := xlib.XClassHint{APP_ID, APP_ID}
@@ -158,6 +194,13 @@ window_name_itself :: proc() {
 // told to our own window first; otherwise it would seem held for good.
 @(private = "file")
 hand_over :: proc(grip: Grip) {
+	ui.active = 0
+	if on_wayland() {
+		// xdg-shell's edges: top 1, bottom 2, left 4 and right 8, together at the corners.
+		EDGES := [Grip]c.int{.Top_Left = 5, .Top = 1, .Top_Right = 9, .Right = 8, .Bottom_Right = 10, .Bottom = 2, .Bottom_Left = 6, .Left = 4, .Move = 0}
+		dingDrag(glfwGetCurrentContext(), EDGES[grip])
+		return
+	}
 	display := glfwGetX11Display()
 	if display == nil do return
 	window := glfwGetX11Window(glfwGetCurrentContext())
@@ -167,11 +210,14 @@ hand_over :: proc(grip: Grip) {
 	xlib.SendEvent(display, window, false, {}, &up)
 	xlib.UngrabPointer(display, 0)
 	ask_manager(display, window, "_NET_WM_MOVERESIZE", {x, y, int(grip), 1, 1})
-	ui.active = 0
 }
 
 @(private = "file")
 window_menu :: proc() {
+	if on_wayland() {
+		dingWindowMenu(glfwGetCurrentContext())
+		return
+	}
 	display := glfwGetX11Display()
 	if display == nil do return
 	x, y := pointer_on_desktop(display)

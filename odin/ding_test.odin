@@ -484,3 +484,164 @@ keys_move_and_edit :: proc(t: T) {
 	replace_all(&app)
 	testing.expect_value(t, doc_text(&app.doc), "- 1\n- **x**")
 }
+
+// ---- Shaping -------------------------------------------------------------------------------
+
+@(private = "file")
+plain_layout :: proc(text: string, width: f32 = 0) -> Layout {
+	fonts_init()
+	return layout_make(text, make([]Style, len(text), context.temp_allocator), page_type(1), width, context.temp_allocator)
+}
+
+@(test)
+words_from_right_to_left :: proc(t: T) {
+	HEBREW :: "שלום abc 12 עולם"
+	if !needs_shaping(HEBREW) do return // no HarfBuzz here
+	l := plain_layout(HEBREW, 400)
+	line := l.lines[0]
+	testing.expect(t, line.rtl && line.mixed)
+	// It starts at the right edge, and its Latin words still read from the left.
+	testing.expect(t, abs(line_x(&l, line, 0) - 400) < 0.01)
+	a, c := strings.index(HEBREW, "abc"), strings.index(HEBREW, "c 12")
+	testing.expect(t, line_x(&l, line, a) < line_x(&l, line, c))
+	testing.expect(t, line_x(&l, line, a) > line_x(&l, line, len(HEBREW)))
+	// Selecting from one direction into the other lights two pieces.
+	testing.expect_value(t, len(line_spans(&l, line, strings.index(HEBREW, "ם"), a + 2)), 2)
+
+	// A line that starts in English stays on the left.
+	l = plain_layout("abc שלום", 400)
+	testing.expect(t, !l.lines[0].rtl && l.lines[0].mixed && l.lines[0].count > 0)
+	testing.expect_value(t, line_x(&l, l.lines[0], 0), 0)
+}
+
+@(test)
+clicks_find_their_place_in_any_script :: proc(t: T) {
+	text := "Mixed עברית and العربية لا words, नमस्ते, é g̈, 👨‍👩‍👧 🇷🇸 end\nשלום (hello) 42, then more\nplain"
+	for width in ([]f32{0, 90, 150, 600}) {
+		l := plain_layout(text, width)
+		for line in l.lines {
+			for g in line_glyphs(&l, line) {
+				if g.part || g.w <= 0 do continue
+				inside: f32 = g.x + g.w * (0.9 if g.level % 2 == 1 else 0.1)
+				testing.expect_value(t, layout_byte(&l, inside, line.y + 1), g.at)
+			}
+		}
+		// Every byte is shown once, in order.
+		reached := 0
+		for g in l.glyphs {
+			if g.part do continue
+			testing.expect(t, g.at == reached || g.at == reached + 1 && text[reached] == '\n', "a gap in the text")
+			reached = g.to
+		}
+		testing.expect_value(t, reached, len(text))
+	}
+}
+
+@(test)
+arrows_cross_mixed_lines :: proc(t: T) {
+	TEXT :: "ab עברית cd\nשלום abc עולם\nend"
+	if !needs_shaping(TEXT) do return
+	l := plain_layout(TEXT, 300)
+	for right in ([]bool{true, false}) {
+		// From one end of each line to the other, always the same way.
+		for line in l.lines[:2] {
+			at := line.start if line.rtl != right else line.end
+			x := line_x(&l, line, at)
+			steps := 0
+			for {
+				next := layout_step(&l, at, right)
+				if next < line.start || next > line.end || next == at do break
+				next_x := line_x(&l, line, next)
+				testing.expect(t, (next_x > x) == right)
+				at, x = next, next_x
+				steps += 1
+			}
+			testing.expect(t, steps >= 9)
+		}
+	}
+}
+
+@(test)
+characters_go_whole :: proc(t: T) {
+	FAMILY, FLAG, ACCENT :: "👨‍👩‍👧", "🇷🇸", "g\u0308"
+	TEXT :: "a" + FAMILY + FLAG + ACCENT + "z"
+	stops := []int{0, 1, 1 + len(FAMILY), 1 + len(FAMILY + FLAG), 1 + len(FAMILY + FLAG + ACCENT), len(TEXT)}
+	for stop, i in stops[1:] {
+		testing.expect_value(t, next_char(TEXT, stops[i]), stop)
+		testing.expect_value(t, prev_char(TEXT, stop), stops[i])
+	}
+	// Backspace takes emoji whole, but only the accent off a letter.
+	testing.expect_value(t, prev_deleted(TEXT, stops[2]), stops[1])
+	testing.expect_value(t, prev_deleted(TEXT, stops[3]), stops[2])
+	testing.expect_value(t, prev_deleted(TEXT, stops[4]), stops[4] - len("\u0308"))
+}
+
+@(test)
+right_to_left_blocks_are_mirrored :: proc(t: T) {
+	if !needs_shaping("שלום") do return
+	context.allocator = context.temp_allocator
+	fonts_init()
+	page := page_make("- שלום\n\n> שלום\n\n- hello\n", 500, 1)
+	testing.expect(t, page.shapes[0].kind == .Bullet && page.shapes[0].rect.x > 400)
+	testing.expect(t, page.shapes[1].kind == .Quote && page.shapes[1].rect.x > 400)
+	testing.expect(t, page.shapes[2].kind == .Bullet && page.shapes[2].rect.x < 100)
+	testing.expect_value(t, page_copy(&page, page_all(&page)), "- שלום\n\nשלום\n\n- hello")
+}
+
+// ---- Composing -----------------------------------------------------------------------------
+
+@(test)
+composing_stays_out_of_undo_and_the_file :: proc(t: T) {
+	context.allocator = context.temp_allocator
+	app := new(App)
+	app_init(app, DEFAULT_SETTINGS)
+	app_type(app, "one two")
+	doc_select(&app.doc, 4, 7)
+
+	compose_event(app, Composed{"にほ", 3, {0, 3}})
+	testing.expect_value(t, doc_text(&app.doc), "one にほ")
+	testing.expect_value(t, app.doc.focus, 7)
+	range, target := composed_in(&app.doc)
+	testing.expect_value(t, range, Range{4, 10})
+	testing.expect_value(t, target, Range{4, 7})
+	app_tick(app, 100) // it isn't time to save, whatever the clock says
+	testing.expect_value(t, app.autosave_due, nil)
+
+	compose_event(app, Composed{"日本", 6, {}})
+	testing.expect_value(t, doc_text(&app.doc), "one 日本")
+	compose_event(app, Composed{})
+	testing.expect_value(t, doc_text(&app.doc), "one ")
+	testing.expect(t, !composing())
+	compose_event(app, Typed{"日本"})
+	testing.expect_value(t, doc_text(&app.doc), "one 日本")
+
+	compose_event(app, Taken_Back{-1, 1})
+	testing.expect_value(t, doc_text(&app.doc), "one 日")
+	for doc_undo(&app.doc) {}
+	testing.expect_value(t, doc_text(&app.doc), "")
+}
+
+@(test)
+composing_is_settled_by_anything_else :: proc(t: T) {
+	context.allocator = context.temp_allocator
+	app := new(App)
+	app_init(app, DEFAULT_SETTINGS)
+	app_type(app, "a ")
+	compose_event(app, Composed{"か", 3, {}})
+	compose_end(app)
+	testing.expect(t, !composing())
+	testing.expect_value(t, doc_text(&app.doc), "a か")
+	doc_undo(&app.doc)
+	testing.expect_value(t, doc_text(&app.doc), "a ")
+	compose_event(app, Composed{"か", 3, {}})
+	compose_event(app, Key_Press{key = .ENTER})
+	testing.expect_value(t, doc_text(&app.doc), "a か\n")
+	doc_undo(&app.doc)
+	doc_undo(&app.doc)
+
+	// Nothing is composed where nothing can be typed.
+	set_mode(app, .Read)
+	compose_event(app, Composed{"か", 3, {}})
+	testing.expect(t, !composing())
+	testing.expect_value(t, doc_text(&app.doc), "a ")
+}

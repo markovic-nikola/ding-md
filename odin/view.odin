@@ -196,14 +196,15 @@ frame :: proc(app: ^App, w, h: f32) {
 	was_open := app.popup
 
 	command := app.queued
+	if command.action != .None || ui.pressed || ui.right_pressed || ui.middle_pressed do compose_end(app)
 	app.queued = {}
 	panes(app, w, h)
 	run_action(app, command.action, command.arg)
 	panes(app, w, h)
-	app_type(app, string(ui.typed[:]))
-	for k in ui.keys do app_key(app, k)
+	compose_apply(app)
 	if app.focus != .Control do ui.focus = 0
 	at := panes(app, w, h)
+	access_begin(app, w, h)
 
 	// Nothing glides while the window itself changes size, or in the first frame.
 	still := ui.still
@@ -274,11 +275,31 @@ frame :: proc(app: ^App, w, h: f32) {
 	ghosts_draw(.Menu)
 	tip_draw(w, p)
 
+	access_end(app, focused_id(app))
+	compose_follow(app, focused_id(app))
 	if !ui.down do ui.active = 0
 	rl.SetMouseCursor(ui.pointer)
 	ui.order, ui.next_order = ui.next_order, ui.order
 	ui.still = still
 	shown = {{w, h}, ui_scale, app.settings.mode, app.settings.outline, bar_kind(app), app.find.open, app.popup, at, menu}
+}
+
+// What has the keyboard, for a screen reader.
+@(private = "file")
+focused_id :: proc(app: ^App) -> Id {
+	if app.popup != .None do return menu_id(app.menu_at) if app.menu_at >= 0 else id("menu")
+	switch app.focus {
+	case .Editor:
+		return EDITOR if app.settings.mode != .Read else PREVIEW
+	case .Find:
+		return FIND_FIELD
+	case .Replace:
+		return REPLACE_FIELD
+	case .Preview:
+		return PREVIEW
+	case .Control:
+	}
+	return ui.focus
 }
 
 // ---- Header --------------------------------------------------------------------------------
@@ -295,25 +316,32 @@ draw_header :: proc(app: ^App, w: f32, p: Palette) -> (anchors: [Popup]f32) {
 	AROUND_NAME :: 8 + GAP + CHEVRON_W + GAP + 6 + 8 // the button's padding, the chevron and the dot
 	name_w := min(text_width(name, .Medium, CHROME), view_x - 12 - 8 - AROUND_NAME)
 	anchors[.File], anchors[.View] = 12, view_x
-	menu_button :: proc(app: ^App, name: string, r: Rect, action: Action, popup: Popup, p: Palette) {
+	menu_button :: proc(app: ^App, name, told: string, r: Rect, action: Action, popup: Popup, p: Palette) {
 		if button(id(name), r, p) && app.popup != popup do later(app, action)
+		access_last().name = told
 	}
-	menu_button(app, "file-button", {12, 9, name_w + AROUND_NAME, 30}, .File_Menu, .File, p)
+	menu_button(app, "file-button", "Recent files", {12, 9, name_w + AROUND_NAME, 30}, .File_Menu, .File, p)
 	draw_text_fit(name, 20, cy, name_w + 0.5, .Medium, CHROME, p.ink)
 	chevron(20 + name_w + GAP, cy, p.graphite)
 	dot := tint(id("dirty-dot"), p.brass if app.doc.dirty else faded(p.brass, 0))
 	fill_circle(20 + name_w + GAP + CHEVRON_W + GAP + 3, cy, 3, dot)
 
-	menu_button(app, "view-button", {view_x, 9, view_w, 30}, .View_Menu, .View, p)
+	menu_button(app, "view-button", "View options", {view_x, 9, view_w, 30}, .View_Menu, .View, p)
 	chevron(draw_text("View", view_x + 8, cy, .Medium, CHROME, p.graphite) + GAP, cy, p.graphite)
 
 	labels := [Mode]string{.Write = "Write", .Live = "Live", .Split = "Split", .Read = "Read"}
+	access_open(.Page_Tab_List, id("modes"), "View", {modes_x, 9, 4 * MODE_SLOT, 30}).states += {.Horizontal}
 	for label, mode in labels {
 		r := Rect{modes_x + f32(mode) * MODE_SLOT, 9, MODE_SLOT, 30}
 		slot := id("mode", int(mode))
 		color := tint(slot, p.ink if app.settings.mode == mode else p.graphite)
 		if text_button(slot, label, r, color, p) do later(app, .Set_Mode, int(mode))
+		told := access_last()
+		told.role = .Page_Tab
+		told.states += {.Selectable}
+		if app.settings.mode == mode do told.states += {.Selected}
 	}
+	access_close()
 	marker := glide(id("mode-marker"), f32(app.settings.mode) * MODE_SLOT, SNAP)
 	fill_round({modes_x + marker + (MODE_SLOT - MARKER_W) / 2, 39, MARKER_W, 2}, 1, p.brass)
 	draw_window_buttons(app, w, p)
@@ -331,6 +359,10 @@ draw_editor :: proc(app: ^App, pane: Rect, p: Palette) {
 	over_text := hovering(pane) && ui.mouse.x < pane.x + pane.width - 14
 	if over_text do ui.pointer = .IBEAM
 	append(&ui.next_order, EDITOR)
+	told := access_add(.Entry, EDITOR, "Document", pane, clicks = true)
+	told.text, told.origin = .Document, {x, pane.y + PANE_PAD_TOP - scroll.y}
+	told.states += {.Editable, .Focusable, .Multi_Line, .Selectable_Text}
+	if access_pressed(EDITOR) do app.focus = .Editor
 
 	mx, my := ui.mouse.x - x, ui.mouse.y - (pane.y + PANE_PAD_TOP - scroll.y)
 	if over_text && ui.pressed {
@@ -367,6 +399,16 @@ draw_editor :: proc(app: ^App, pane: Rect, p: Palette) {
 		}
 		if app.menu_word.hi == 0 && (at < lo || at > hi || lo == hi) do doc_select(d, at, at)
 		app.popup, app.menu_at, app.menu_place = .Edit, -1, ui.mouse
+	} else if over_text && ui.middle_pressed {
+		app.focus, app.resting = .Editor, nil
+		at := layout_byte(l, mx, my)
+		if pasted := selection_get(); pasted != "" {
+			doc_select(d, at, at)
+			doc_insert(d, pasted)
+		}
+	} else if ui.active == EDITOR && ui.released {
+		lo, hi := doc_sel(d)
+		selection_set(doc_text(d)[lo:hi])
 	} else if ui.active == EDITOR && ui.down && ui.clicks == 1 {
 		at := layout_byte(l, mx, my)
 		if at != d.focus do doc_select(d, d.anchor, at)
@@ -414,17 +456,18 @@ draw_editor :: proc(app: ^App, pane: Rect, p: Palette) {
 		line := l.lines[layout_line(l, word.lo)]
 		if y + line.y > pane.y + pane.height do break
 		if y + line.y + line.h < pane.y do continue
-		x0, x1 := line_x(l, line, word.lo), line_x(l, line, word.hi) if word.hi <= line.end else line_x(l, line, line.end)
-		draw_squiggle(x + x0, x + x1, y + line.baseline + 1.5, p.wrong)
+		if composed, _ := composed_in(d); word.lo < composed.hi && word.hi > composed.lo do continue
+		for span in line_spans(l, line, word.lo, min(word.hi, line.end)) do draw_squiggle(x + span.x, x + span.y, y + line.baseline + 1.5, p.wrong)
 	}
 	if len(d.buf) == 0 {
 		face: Face = .Regular if app.settings.mode == .Live else .Mono
 		size := page_type(app.settings.zoom).sizes[0] if app.settings.mode == .Live else source_type(app.settings.zoom).sizes[0]
 		draw_text("Start writing", x, y + caret.h / 2, face, size, p.graphite)
 	}
-	if writing(app) && caret_shows() {
-		fill_rect({x + line_x(l, caret, d.focus) - 0.75, y + caret.y + caret.h * 0.12, 1.75, caret.h * 0.76}, p.brass)
-	}
+	draw_composed(l, d, x, y, p)
+	at := Rect{x + line_x(l, caret, d.focus) - 0.75, y + caret.y + caret.h * 0.12, 1.75, caret.h * 0.76}
+	if app.focus == .Editor do compose_place(at)
+	if writing(app) && caret_shows() do fill_rect(at, p.brass)
 	scroll_update(scroll, id("editor-scroll"), pane, content, p)
 	clip_end()
 }
@@ -452,6 +495,10 @@ draw_preview :: proc(app: ^App, pane: Rect, p: Palette) {
 		if app.settings.mode == .Read do hint = "This document is empty. Press Ctrl+1 or Ctrl+2 to write."
 		draw_text(hint, x, y + 7, .Regular, QUIET, p.graphite)
 	}
+	told := access_open(.Panel, PREVIEW, "Preview", pane)
+	told.states += {.Focusable}
+	page_tell(page, x, y, pane)
+	access_close()
 	link := page_draw(page, x, y, pane, p, app.page_selection)
 	s := &app.page_selection
 	if hovering(pane) && ui.mouse.x < pane.x + pane.width - 14 && len(page.texts) > 0 {
@@ -499,16 +546,22 @@ draw_outline :: proc(app: ^App, r: Rect, p: Palette) {
 	ROW :: f32(29)
 	s := &app.outline_scroll
 	here := current_heading(hs, app.doc.focus)
+	access_open(.Panel, id("outline"), "Outline", r)
+	defer access_close()
 	for h, i in hs {
 		name := outline_id(i)
 		top := 14 + f32(i) * ROW
 		if ui.focus == name do s.to = clamp(s.to, top + ROW - r.height, top)
 		row := Rect{r.x + 10, r.y + top - s.y, r.width - 20, ROW - 1}
+		title := h.title if h.title != "" else "Untitled section"
 		if button(name, row, p) do later(app, .Jump, i)
+		told := access_last()
+		told.name, told.level = title, int(h.level)
+		if row.y > r.y + r.height || row.y + row.height < r.y do told.states -= {.Showing}
 		if row.y > r.y + r.height || row.y + row.height < r.y do continue
 		inset := 8 + f32(min(h.level, 4) - 1) * 12
 		color := tint(name, p.brass if i == here else p.ink if h.level == 1 else p.graphite)
-		draw_text_fit(h.title if h.title != "" else "Untitled section", row.x + inset, row.y + row.height / 2, row.width - inset - 8, .Medium, CHROME, color)
+		draw_text_fit(title, row.x + inset, row.y + row.height / 2, row.width - inset - 8, .Medium, CHROME, color)
 	}
 	scroll_update(s, id("outline-scroll"), r, 14 + f32(len(hs)) * ROW, p)
 }
@@ -551,6 +604,9 @@ draw_bar :: proc(app: ^App, r: Rect, p: Palette) {
 	fill_rect(r, p.raised)
 	bar := Bar{r, r.x + r.width - 12}
 	message: string
+	access_open(.Notification, id("bar"), "", r)
+	defer access_close()
+	defer access_name(id("bar"), message)
 	name := doc_name(&app.doc)
 	switch bar_kind(app) {
 	case .None:
@@ -569,6 +625,7 @@ draw_bar :: proc(app: ^App, r: Rect, p: Palette) {
 		lines := wrap_text(app.notice, notice_width(app, r.width), .Medium, CHROME)
 		top := r.y + (r.height - f32(len(lines)) * NOTICE_LINE) / 2
 		for line, i in lines do draw_text(line, r.x + 20, top + (f32(i) + 0.5) * NOTICE_LINE, .Medium, CHROME, p.ink)
+		message = app.notice
 		return
 	}
 	draw_text_fit(message, r.x + 20, r.y + r.height / 2, bar.right - r.x - 20, .Medium, CHROME, p.ink)
@@ -578,6 +635,8 @@ draw_bar :: proc(app: ^App, r: Rect, p: Palette) {
 draw_find :: proc(app: ^App, r: Rect, p: Palette) {
 	fill_rect(r, p.raised)
 	f := &app.find
+	access_open(.Panel, FIND_TOP, "Find", r)
+	defer access_close()
 	found := app_matches(app)
 	any_found := len(found) > 0
 	GAP :: f32(6)
@@ -594,6 +653,7 @@ draw_find :: proc(app: ^App, r: Rect, p: Palette) {
 			if text_button(id("find-bar", int(action)), label, b, color, p, "", keys) do later(app, action)
 		} else {
 			draw_text(label, b.x + 10, at.cy, .Medium, CHROME, color)
+			access_add(.Button, id("find-bar", int(action)), label, b).states -= {.Enabled, .Sensitive}
 		}
 	}
 	// An option that stays pressed: brass while on.
@@ -601,6 +661,9 @@ draw_find :: proc(app: ^App, r: Rect, p: Palette) {
 		name := id("find-bar", int(action))
 		color := tint(name, p.brass if on else p.graphite)
 		if text_button(name, face, {at.x, at.cy - 14, 30, 28}, color, p, label, keys) do later(app, action)
+		told := access_last()
+		told.role = .Toggle_Button
+		if on do told.states += {.Pressed}
 		at.x += 30 + GAP
 	}
 
@@ -608,7 +671,7 @@ draw_find :: proc(app: ^App, r: Rect, p: Palette) {
 	fields: f32 = 2 if f.replacing else 1
 	rest: f32 = 760 if f.replacing else 470
 	field_w := clamp((r.width - rest) / fields, 90, 220)
-	if text_field(FIND_FIELD, &f.query, {at.x, at.cy - 14, field_w, 28}, "Find", app.focus == .Find, p) do app.focus = .Find
+	if text_field(FIND_FIELD, .Find, &f.query, {at.x, at.cy - 14, field_w, 28}, "Find", app.focus == .Find, p) do app.focus = .Find
 	at.x += field_w + GAP
 	option(app, &at, "Aa", "Match case", .Match_Case, app.settings.match_case, p, "Alt+C")
 	option(app, &at, "W", "Whole words", .Whole_Word, app.settings.whole_word, p, "Alt+W")
@@ -616,13 +679,14 @@ draw_find :: proc(app: ^App, r: Rect, p: Palette) {
 	count := ""
 	if len(f.query.buf) > 0 do count = fmt.tprintf("%d of %d", min(f.current, len(found) - 1) + 1, len(found)) if any_found else "No matches"
 	draw_text(count, at.x, at.cy, .Regular, QUIET, p.graphite)
+	access_add(.Label, id("find-count"), count, {at.x, at.cy - 7, 72, 14})
 	at.x += 72 + GAP
 	press(app, &at, "Previous", .Find_Previous, any_found, p, "Ctrl+Shift+G")
 	press(app, &at, "Next", .Find_Next, any_found, p, "Ctrl+G")
 	if f.replacing {
 		fill_rect({at.x + 6, at.cy - 8, 1, 16}, p.rule)
 		at.x += 13 + GAP
-		if text_field(REPLACE_FIELD, &f.replacement, {at.x, at.cy - 14, field_w, 28}, "Replace with", app.focus == .Replace, p) do app.focus = .Replace
+		if text_field(REPLACE_FIELD, .Replace, &f.replacement, {at.x, at.cy - 14, field_w, 28}, "Replace with", app.focus == .Replace, p) do app.focus = .Replace
 		at.x += field_w + GAP
 		press(app, &at, "Replace", .Replace_One, any_found, p)
 		press(app, &at, "Replace all", .Replace_All, any_found, p)
@@ -636,6 +700,7 @@ draw_status :: proc(app: ^App, r: Rect, p: Palette) {
 	cy := r.y + r.height / 2
 	words := ""
 	if n := app.doc.words; n > 0 do words = fmt.tprintf("%d word%s", n, "" if n == 1 else "s")
+	access_add(.Status_Bar, id("status"), words, r)
 	words_w := text_width(words, .Regular, QUIET)
 	words_x := glide(id("status-words"), words_w)
 	draw_text(words, r.x + r.width - 20 - words_x, cy, .Regular, QUIET, p.graphite)

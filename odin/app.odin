@@ -645,7 +645,6 @@ move_focus :: proc(app: ^App, by: int) {
 	set_focus(app, ui.order[(at + by + len(ui.order)) %% len(ui.order)])
 }
 
-@(private = "file")
 set_focus :: proc(app: ^App, to: Id) {
 	switch to {
 	case EDITOR:
@@ -759,13 +758,33 @@ editor_key :: proc(app: ^App, k: Key_Press) {
 		} else {
 			l := editor_layout(app)
 			line := l.lines[layout_line(l, d.focus)]
-			to = line.start if k.key == .HOME else prev_rune(doc_text(d), line.end) if line.soft else line.end
+			to = line.start if k.key == .HOME else prev_char(doc_text(d), line.end) if line.soft else line.end
 		}
 		doc_select(d, d.anchor if k.shift else to, to)
 		return
 	}
 	if k.ctrl && k.letter == 'v' && paste(app) do return
+	if (k.key == .LEFT || k.key == .RIGHT) && !k.ctrl && step_across(app, k) do return
 	if !edit_key(d, k) do app.reveal = .None
+}
+
+// Left and Right go by what is drawn where words run both ways; false where they don't.
+@(private = "file")
+step_across :: proc(app: ^App, k: Key_Press) -> bool {
+	d := &app.doc
+	l := editor_layout(app)
+	line := l.lines[layout_line(l, d.focus)]
+	if !line.mixed do return false
+	right := k.key == .RIGHT
+	lo, hi := doc_sel(d)
+	to: int
+	if lo != hi && !k.shift && hi <= line.end && lo >= line.start {
+		to = lo if (line_x(l, line, lo) > line_x(l, line, hi)) == right else hi
+	} else {
+		to = layout_step(l, d.focus, right)
+	}
+	doc_select(d, d.anchor if k.shift else to, to)
+	return true
 }
 
 // Up and Down keep to the column they started from.
@@ -1081,6 +1100,7 @@ follow_dialog :: proc(app: ^App) -> bool {
 // for changes other programs made. True when something changed on screen.
 app_tick :: proc(app: ^App, now: f64) -> (changed: bool) {
 	app.now = now
+	if composing() do return // what stands in the text isn't settled yet
 	changed = follow_dialog(app)
 	changed |= export_follow(app)
 	if app.settings.mode == .Split && app.page_key.version != app.doc.version && now >= app.preview_due do changed = true

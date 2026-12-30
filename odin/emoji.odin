@@ -1,7 +1,7 @@
 package ding
 
 // Colour emoji, read straight from the desktop's emoji font: a table of PNG pictures, which
-// stb_truetype doesn't know about. Joined emoji (flags, families) show as their parts.
+// stb_truetype doesn't know about.
 
 import rl "vendor:raylib"
 
@@ -56,6 +56,8 @@ emoji_load :: proc(data: []u8) -> bool {
 	f.data = data
 	return true
 }
+
+emoji_data :: proc() -> []u8 {return emoji_font.data}
 
 // Whether a character is a picture by itself; others, such as ✓ and ☑, are signs in the text.
 is_emoji :: proc(r: rune) -> bool {

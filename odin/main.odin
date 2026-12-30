@@ -11,7 +11,6 @@ import "core:fmt"
 import "core:os"
 import "core:strconv"
 import "core:strings"
-import "core:time"
 import rl "vendor:raylib"
 
 rl_Key :: rl.KeyboardKey
@@ -104,13 +103,19 @@ path_from_argument :: proc(arg: string, allocator := context.allocator) -> strin
 @(private = "file")
 open_window :: proc(size: [2]i32, scale: f32, shown: bool) {
 	rl.SetConfigFlags({.WINDOW_RESIZABLE, .WINDOW_UNDECORATED, .WINDOW_HIDDEN} + (rl.ConfigFlags{.VSYNC_HINT} if shown else {}))
+	window_prepare()
+	rl.InitWindow(size.x, size.y, APP_NAME)
 	desktop_scale, limit := desktop()
 	ui_scale = scale if scale > 0 else desktop_scale
 	w, h := i32(f32(size.x) * ui_scale), i32(f32(size.y) * ui_scale)
-	rl.InitWindow(w, h, APP_NAME)
 	// raylib shrinks a window to the monitor's unscaled size, which can be too small.
 	if shown do w, h = min(w, limit.x), min(h, limit.y)
 	rl.SetWindowSize(w, h)
+	if on_wayland() {
+		// A window out of sight would wait for the screen there without end, and nothing be saved.
+		rl.ClearWindowState({.VSYNC_HINT})
+		rl.SetTargetFPS(max(rl.GetMonitorRefreshRate(rl.GetCurrentMonitor()), 60))
+	}
 	rl.SetExitKey(.KEY_NULL)
 }
 
@@ -126,12 +131,15 @@ run :: proc(app: ^App, o: Options) {
 	app.dark = system_dark()
 	open_first(app, o.file)
 
+	compose_start()
 	open_window(settings.window, o.scale, true)
+	compose_attach()
 	window_name_itself()
 	set_min_size()
 	rl.ClearWindowState({.WINDOW_HIDDEN})
 	if settings.maximized do rl.MaximizeWindow()
 
+	access_start()
 	title := ""
 	frames := 3 // to draw before resting; a click's effect can take a frame to show
 	drawn_at: f64
@@ -141,6 +149,7 @@ run :: proc(app: ^App, o: Options) {
 		ui.now = now_seconds()
 		active := ui_read_input()
 		if rl.WindowShouldClose() {
+			compose_end(app)
 			request(app, {kind = .Close})
 			active = true
 		}
@@ -149,16 +158,18 @@ run :: proc(app: ^App, o: Options) {
 			paths := make([]string, dropped.count, context.temp_allocator)
 			for &path, i in paths do path = strings.clone(string(dropped.paths[i]), context.temp_allocator)
 			rl.UnloadDroppedFiles(dropped)
+			compose_end(app)
 			drop_files(app, paths)
 			active = true
 		}
 		focused := rl.IsWindowFocused()
-		if focused && !was_focused && o.scale <= 0 do follow_scale(app.settings.window)
+		if (focused && !was_focused || on_wayland()) && o.scale <= 0 do follow_scale(app.settings.window)
 		active ||= rl.IsWindowResized() || focused != was_focused
+		if !focused do compose_end(app)
 		was_focused = focused
 		if active do ui.last_input = ui.now
-		changed := app_tick(app, ui.now)
-		active ||= changed
+		active |= app_tick(app, ui.now)
+		active |= access_serve(app)
 		if focused && ui.now > next_look {
 			next_look = ui.now + LOOK_EVERY
 			if dark := system_dark(); dark != app.dark {
@@ -189,7 +200,7 @@ run :: proc(app: ^App, o: Options) {
 			}
 		} else {
 			// Nothing to draw: rest, and look for input again shortly.
-			time.sleep(8 * time.Millisecond)
+			access_rest(8)
 			rl.PollInputEvents()
 		}
 		free_all(context.temp_allocator)
@@ -216,7 +227,7 @@ follow_scale :: proc(size: [2]i32) {
 	if scale == ui_scale do return
 	ui_scale = scale
 	set_min_size()
-	if rl.IsWindowMaximized() do return
+	if rl.IsWindowMaximized() || on_wayland() do return // where the size in points stays by itself
 	rl.SetWindowSize(min(i32(f32(size.x) * scale), limit.x), min(i32(f32(size.y) * scale), limit.y))
 }
 
