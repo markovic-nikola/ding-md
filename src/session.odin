@@ -41,6 +41,7 @@ Settings :: struct {
 	window_width:  f32 `json:"width"`, // in points, while not maximized
 	window_height: f32 `json:"height"`,
 	maximized:     bool,
+	monitor:       string, // the one the window was on, by name; "" where the desktop decides
 	outline:       bool,
 	focus:         bool,
 	zoom:          f32,

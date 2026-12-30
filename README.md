@@ -163,7 +163,7 @@ ding notes.md --export notes.html
 
 **Long documents:** in Split mode, a document over about 20 KB previews at the first pause in typing rather than on every key, so typing stays quick.
 
-Drop a Markdown file on the window to open it (a picture goes into the document instead). Ding reopens the last file, mode, window size and view settings when started without a file. They are kept in `~/.config/md.ding.Ding/`, `prefs.json` beside `draft.md`.
+Drop a Markdown file on the window to open it (a picture goes into the document instead). Ding reopens the last file, mode, window size and view settings when started without a file, on the monitor it was last on (on Wayland the desktop picks the monitor). They are kept in `~/.config/md.ding.Ding/`, `prefs.json` beside `draft.md`.
 
 ## Draw the UI to a picture
 

@@ -32,6 +32,9 @@ foreign glfw_library {
 	glfwGetX11SelectionString :: proc() -> cstring ---
 	glfwSetX11SelectionString :: proc(text: cstring) ---
 	glfwGetCurrentContext :: proc() -> rawptr ---
+	glfwGetMonitors :: proc(count: ^c.int) -> [^]rawptr ---
+	glfwGetMonitorName :: proc(monitor: rawptr) -> cstring ---
+	glfwGetMonitorWorkarea :: proc(monitor: rawptr, x, y, w, h: ^c.int) ---
 	glfwGetX11Window :: proc(window: rawptr) -> xlib.Window ---
 }
 
@@ -49,6 +52,52 @@ window_prepare :: proc() {
 	dingAppId = APP_ID
 	WAYLAND_LIBDECOR, DISABLE_LIBDECOR :: 0x53001, 0x38002 // the header is the title bar
 	glfwInitHint(WAYLAND_LIBDECOR, DISABLE_LIBDECOR)
+}
+
+@(private = "file")
+Monitor :: struct {
+	name:      string,
+	low, size: [2]i32, // without the desktop's panels, in pixels
+}
+
+// raylib's own measures leave out the desktop's scaling of a monitor.
+@(private = "file")
+monitors :: proc() -> []Monitor {
+	count: c.int
+	handles := glfwGetMonitors(&count)
+	out := make([]Monitor, count, context.temp_allocator)
+	for &m, i in out {
+		m.name = string(glfwGetMonitorName(handles[i]))
+		glfwGetMonitorWorkarea(handles[i], &m.low.x, &m.low.y, &m.size.x, &m.size.y)
+	}
+	return out
+}
+
+// The name of the monitor the window's middle is on, or "" if that can't be told. Wayland doesn't
+// let windows know, or choose.
+window_monitor :: proc() -> string {
+	if on_wayland() do return ""
+	p := rl.GetWindowPosition()
+	middle := [2]i32{i32(p.x) + rl.GetScreenWidth() / 2, i32(p.y) + rl.GetScreenHeight() / 2}
+	for m in monitors() {
+		at := middle - m.low
+		if at.x >= 0 && at.y >= 0 && at.x < m.size.x && at.y < m.size.y do return m.name
+	}
+	return ""
+}
+
+// Puts the window, before it shows, in the middle of the monitor of that name, made smaller if it
+// doesn't fit there. Without such a monitor it stays where raylib put it, on the main one.
+window_place :: proc(monitor: string) {
+	if on_wayland() do return
+	for m in monitors() {
+		if m.name != monitor do continue
+		size := [2]i32{min(rl.GetScreenWidth(), m.size.x), min(rl.GetScreenHeight(), m.size.y)}
+		low := m.low + (m.size - size) / 2
+		rl.SetWindowSize(size.x, size.y)
+		rl.SetWindowPosition(low.x, low.y)
+		return
+	}
 }
 
 // Room for the three buttons at the header's right end.

@@ -126,6 +126,7 @@ run :: proc(app: ^App, o: Options) {
 	compose_attach()
 	window_name_itself()
 	set_min_size()
+	window_place(settings.monitor)
 	rl.ClearWindowState({.WINDOW_HIDDEN})
 	if settings.maximized do rl.MaximizeWindow()
 
@@ -200,6 +201,10 @@ run :: proc(app: ^App, o: Options) {
 		app.settings.file = ""
 	}
 	app.settings.maximized = bool(rl.IsWindowMaximized())
+	if monitor := window_monitor(); monitor != "" {
+		delete(app.settings.monitor)
+		app.settings.monitor = strings.clone(monitor)
+	}
 	settings_save(app.settings)
 	rl.CloseWindow()
 }

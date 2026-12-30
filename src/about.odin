@@ -4,7 +4,7 @@ package ding
 // each on a line of its own, for the desktop entry, the packages and the release.
 
 APP_NAME :: "Ding"
-VERSION :: "0.2.2"
+VERSION :: "0.3.0"
 APP_ID :: "md.ding.Ding"
 DESCRIPTION :: "A modern, minimal Markdown viewer and editor"
 CATEGORIES :: "Utility;TextEditor;"
