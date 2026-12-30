@@ -391,9 +391,15 @@ page_draw :: proc(page: ^Page, x, y: f32, pane: Rect, p: Palette) -> (link: stri
 		layout_draw(&t.layout, x + t.x, y + t.y, top, bottom, p)
 		if !hovering(pane) || len(t.links) == 0 do continue
 		g := layout_glyph(&t.layout, ui.mouse.x - x - t.x, ui.mouse.y - y - t.y) or_continue
-		for l in t.links {
-			if g.at >= l.range.lo && g.at < l.range.hi do link = l.url
-		}
+		link = link_at(&t, g.at)
 	}
 	return
+}
+
+// Where the link at byte `at` of a block goes. Around a picture the outer link, found first, wins.
+link_at :: proc(t: ^Page_Text, at: int) -> string {
+	for l in t.links {
+		if at >= l.range.lo && at < l.range.hi do return l.url
+	}
+	return ""
 }

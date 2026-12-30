@@ -307,12 +307,25 @@ closing_run :: proc(s: string, from: int, c: u8, n: int, escapes: bool) -> int {
 	return -1
 }
 
-// For `text](target)` starting at `from`: the offsets of `]` and just past `)`.
+// For `text](target)` starting at `from`: the offsets of `]` and just past `)`. Brackets inside the
+// text pair up first, so a badge, `[![alt](picture)](target)`, is one link around a picture.
 @(private = "file")
 link_end :: proc(s: string, from: int) -> (text_end, end: int, ok: bool) {
-	p := strings.index(s[from:], "](")
-	if p <= 0 do return
-	text_end = from + p
+	depth := 0
+	text_end = from
+	find: for text_end < len(s) {
+		switch s[text_end] {
+		case '\\':
+			text_end += 1
+		case '[':
+			depth += 1
+		case ']':
+			if depth == 0 do break find
+			depth -= 1
+		}
+		text_end += 1
+	}
+	if text_end == from || !strings.has_prefix(s[min(text_end, len(s)):], "](") do return
 	q := strings.index_byte(s[text_end + 2:], ')')
 	if q < 0 do return
 	return text_end, text_end + 2 + q + 1, true

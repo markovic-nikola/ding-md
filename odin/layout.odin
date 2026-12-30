@@ -4,6 +4,7 @@ package ding
 // byte it came from, so a click finds its place in the text and the caret finds its place on the
 // page, whatever is hidden between.
 
+import "core:unicode"
 import "core:unicode/utf8"
 import rl "vendor:raylib"
 
@@ -182,6 +183,7 @@ layout_make :: proc(text: string, styles: []Style, type: Type, width: f32, alloc
 	line := Line{}
 	x: f32
 	break_at := -1 // the glyph a full line would wrap before
+	in_word := false // whether a - or / comes after a letter; `--flag` and `://` hold together
 	zoom := type.sizes[0] / (14 * 1.15)
 
 	i := 0
@@ -236,7 +238,8 @@ layout_make :: proc(text: string, styles: []Style, type: Type, width: f32, alloc
 		}
 		append(&l.glyphs, g)
 		x += g.w
-		if space || r == '-' || r == '/' || is_wide(r) do break_at = len(l.glyphs)
+		if space || is_wide(r) || (r == '-' || r == '/') && in_word do break_at = len(l.glyphs)
+		in_word = unicode.is_letter(r) || unicode.is_digit(r)
 	}
 	line.end = len(text)
 	finish(&l, &line, type)

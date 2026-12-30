@@ -66,6 +66,11 @@ marks_match_the_rust_scanner :: proc(t: T) {
 	testing.expect_value(t, marked("```rust\nlet **x** = 1;\n```\n", .Strong), "")
 	testing.expect_value(t, marked("# Größe *ü* — [é](ü) ~~ß~~ `ö`\n", .Strike), "ß")
 	testing.expect_value(t, marked("#", .Heading), "")
+	// Where this scanner goes further than the Rust one: brackets inside a link's text pair up.
+	testing.expect_value(t, marked("[![CI](i.svg)](u)", .Link), "![CI](i.svg)|CI")
+	testing.expect_value(t, marked("[x] and [a](b)", .Link), "a")
+	testing.expect_value(t, marked("[a [b] c](u)", .Link), "a [b] c")
+	testing.expect_value(t, marked("[a](", .Link), "")
 }
 
 @(test)
@@ -243,6 +248,7 @@ live_mode_hides_syntax_away_from_the_caret :: proc(t: T) {
 	testing.expect_value(t, shown("a\n```\ncode\n```\nb"), "a/code/b")
 	testing.expect_value(t, shown("a\n```\ncode\n```\nb", Range{6, 10}), "a/```/code/```/b")
 	testing.expect_value(t, shown("- one\n- [x] two\n> three"), "@one/@two/@three")
+	testing.expect_value(t, shown("[![CI](i.svg)](https://x.io) after"), "CI after")
 }
 
 @(test)
@@ -263,6 +269,23 @@ lines_wrap_and_places_round_trip :: proc(t: T) {
 		line := l.lines[layout_line(&l, at)]
 		testing.expect_value(t, layout_byte(&l, line_x(&l, line, at) + 0.1, line.y + 1), at)
 	}
+}
+
+@(test)
+addresses_and_flags_wrap_whole :: proc(t: T) {
+	fonts_init()
+	text := "get https://x.io/some/path with --no-tag -- --theme well-known"
+	styles := make([]Style, len(text), context.temp_allocator)
+	inside_words := 0
+	for width in 90 ..< 400 {
+		l := layout_make(text, styles, page_type(1), f32(width), context.temp_allocator)
+		for line in l.lines do if line.soft {
+			before := text[:line.end]
+			for bad in ([]string{":", ":/", "//", " -", "--"}) do testing.expectf(t, !strings.has_suffix(before, bad), "width %d breaks after %q", width, before)
+			if strings.has_suffix(before, "some/") || strings.has_suffix(before, "well-") do inside_words += 1
+		}
+	}
+	testing.expect(t, inside_words > 0)
 }
 
 @(test)
@@ -287,6 +310,9 @@ the_preview_sets_every_block :: proc(t: T) {
 		}
 	}
 	testing.expect_value(t, [5]int{bullets, done, rules, plates, quotes}, [5]int{3, 1, 5, 1, 1})
+	// A badge goes where the link around it does, not to its picture.
+	badge := page_make("[![CI](https://x.io/i.svg)](https://x.io/ci)", 300, 1)
+	testing.expect_value(t, link_at(&badge.texts[0], len("[![")), "https://x.io/ci")
 	// Awkward input is still a page.
 	for text in ([?]string{"", "\n\n", "-", "- ", ">", "> ", "|", "|\n|-|", "```", "- a\n\n      deep\n- b", "> - > 1. x\n>\n> y", "[a](", "\\", "#", "****", "1. \n   - \n"}) {
 		_ = page_make(text, 300, 1)
