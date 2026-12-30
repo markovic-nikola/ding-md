@@ -67,8 +67,6 @@ Once installed, file managers list Ding under "Open With" for Markdown files. To
 
 Name, app ID, icon, categories and file types live in one place: `[package.metadata.rune.bundle]` in `Cargo.toml`. The bundler generates the desktop entry from it, and `build.rs` passes the name, ID and MIME types to the app.
 
-asdadasd
-
 ## Release
 
 The version lives in `Cargo.toml`, and each version has a section in [CHANGELOG.md](CHANGELOG.md); `ding --version` and the foot of the File menu show it. To release, raise the version, move the Unreleased notes under a heading for it, commit, then:
