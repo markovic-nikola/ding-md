@@ -1,0 +1,48 @@
+Package: ding-md
+Architecture: amd64
+Version: 0.2.1
+Priority: optional
+Section: utils
+Maintainer: Nikola Markovic <markovic-nikola@users.noreply.github.com>
+Installed-Size: 55078
+Filename: pool/main/d/ding-md/ding-md_0.2.1_amd64.deb
+Size: 26556566
+MD5sum: d29a989310fed82088858c80313270c4
+SHA1: 300a2f7a1568e2001003f9f00dd5333d78356098
+SHA256: 629c8e865e6237909810aed945e00ee9a983e11b49d55e450fe65d690e0f0846
+SHA512: 543e34f67415203c8bffc74f8c7f28fed2618b27fcbf66690024b4306cd2e351ade45b121abb17266f13b6d1118961299e496719327230538ad0291aaf9bcbe4
+Description: Ding
+
+Package: ding-md
+Architecture: amd64
+Version: 0.2.2
+Priority: optional
+Section: utils
+Maintainer: Nikola Markovic <markovic-nikola@users.noreply.github.com>
+Installed-Size: 55078
+Filename: pool/main/d/ding-md/ding-md_0.2.2_amd64.deb
+Size: 20847832
+MD5sum: 657823b64c800ee573c769c60c944b60
+SHA1: 750779829f65d1c9c66cb451844c45fc1862e239
+SHA256: 8dc0b1bbda8838791b436dee4f94a87852ccbc756971ef3e16a0752a77a849e1
+SHA512: 6bf9afd369591767185df26a4a531bc1a2e5de7cace9189c2c79a8b5526cc4c038f289e9ccccaaf85ba075f34f82c809016351c091f68d260888bfa373720e3b
+Description: Ding
+
+Package: ding-md
+Architecture: amd64
+Version: 0.3.0
+Priority: optional
+Section: editors
+Maintainer: Nikola Markovic <markovic-nikola@users.noreply.github.com>
+Installed-Size: 4268
+Depends: libc6, libharfbuzz0b, libfribidi0, libx11-6, libgl1, libxrandr2, libxinerama1, libxcursor1, libxi6, fontconfig, zenity
+Recommends: libwayland-client0, libwayland-cursor0, libwayland-egl1, libxkbcommon0, libegl1, libdbus-1-3, libhunspell-1.7-0, hunspell-en-us, libgdk-pixbuf-2.0-0, xdg-utils
+Filename: pool/main/d/ding-md/ding-md_0.3.0_amd64.deb
+Size: 1417378
+MD5sum: da5d87a442530611db416323115b9410
+SHA1: 16813834ba97378558d4ea7cdb5ac62ea3001662
+SHA256: 4b85affb22464cd307689035e646efb71f1e95c39343f2cf7e5bdd7c6b05f564
+SHA512: 3caff19392e84183f190c2fe73593c9dad31769fafce6f2839e3d37480bf89be9d2afe7def62c6adcdac23e1ec41ae409b7e44fcf6e8291cffd833cd613c8fe2
+Homepage: https://github.com/markovic-nikola/ding-md
+Description: A modern, minimal Markdown viewer and editor
+

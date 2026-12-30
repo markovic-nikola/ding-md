@@ -1,0 +1,39 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+Architectures: amd64
+Codename: stable
+Components: main
+Date: Wed, 30 Dec 2026 02:34:17 +0000
+Description: Ding, a Markdown editor
+Label: Ding
+Origin: Ding
+Suite: stable
+MD5Sum:
+ 66a3eef8115e39c6b31075a4e573b259             2088 main/binary-amd64/Packages
+ 266b5f5a39bd9121d0b11262e7a74eba             1019 main/binary-amd64/Packages.gz
+SHA1:
+ 2bb5c003def6df7aad5e1d05ad4944588ca216a3             2088 main/binary-amd64/Packages
+ 775f07fadedbc2131ba873bada7d1992a1a49004             1019 main/binary-amd64/Packages.gz
+SHA256:
+ 709f1d9b52ac4aa278051fd20a932318d24a4cf205d4ca938e475dffb2f3695a             2088 main/binary-amd64/Packages
+ ca7448d8ef933c38a9a07b643fdb77707bbeb83b9d50acf886777d2926e230f9             1019 main/binary-amd64/Packages.gz
+SHA512:
+ 35bcebb0febeef8c466d868e1bd67e28bd20dd5b3ac5b94fc940b808d01b48a3f1c6a59b0529ce1ccb726a55dc0ffda14dff7dd5e6f2f200e92508d3bcdfc1e7             2088 main/binary-amd64/Packages
+ 9f347bd9f9def4bfc20b3d7d6d3db7bc7602d859e292e752802ffd82bad9f6a346d848aa5c3afad133f44164f311ae4dade97cd767f6dd8d577778e363eb4ac5             1019 main/binary-amd64/Packages.gz
+-----BEGIN PGP SIGNATURE-----
+
+iQIzBAEBCgAdFiEEjk6I5Z6WFRJP+IWyuQw+G5RjfIoFAms0bakACgkQuQw+G5Rj
+fIo14Q/9F0ha48q6L8chK9F0rdR33xKus3YoLMyoMFznhQd5Oy7Beoy67vHBZ48a
+9P95Ci42Lf9DkspXMoGrBvVwe+uZUIxsio8WuaHVQ+V67JeYwVkBKGpWZXotRmRd
+LBrHGTfGrl3Lpuos9/hJT1aYAK+77q0sbPNVvaW583txM7hPS98PAIspCykmAawM
+0PmIkXfQhIbE4z/txwC1TMw/TWmSNrjWuj8KaH9ZtRRrgecvOTLa6x+IwNGOTnGU
+Rbx6Q1ur1+8SUTPWzFzJ3SYyuAGm7TQfMyN6IxNJMFdzsbLO5Rsu3rmtvMYwzlcy
+emzXMiQp1uZGwRNaO2KmnN9eb8QL2aReu5zZX3sPQhLrC9F/kaZEEtm2X1IBebj7
+zTOPu5XkE1JvOTDF86C2VO/fnFXYkc5n1PPKdm3VTd7ONkEK1RdSCeVQBNZa1rNY
+5uQ2Sggz8y6rKyG8acKyaRlh6UB60Fa9TH+b3L5m9AKNVKGkTmKlZNs00tvEv3Wm
+40cpOa2yI/LeUQdhapQ5TzoMuCW/tRoN1QL/mbLk/RyJ+cJXGDY9w/+ZrrUKA3b4
+r0hPfk5XYzh0CsDYuZiwNex5lznqvQnniqsF5fzkHky5wf8OPHPzm/NViZha3fmN
+5j5vRHuG+WuvA0qX5oO0yOpUbCdgIQoH8lWUn6AWT8XpiricLiA=
+=4rf9
+-----END PGP SIGNATURE-----
