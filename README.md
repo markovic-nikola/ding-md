@@ -67,6 +67,8 @@ Once installed, file managers list Ding under "Open With" for Markdown files. To
 
 Name, app ID, icon, categories and file types live in one place: `[package.metadata.rune.bundle]` in `Cargo.toml`. The bundler generates the desktop entry from it, and `build.rs` passes the name, ID and MIME types to the app.
 
+asdadasd
+
 ## Release
 
 The version lives in `Cargo.toml`, and each version has a section in [CHANGELOG.md](CHANGELOG.md); `ding --version` and the foot of the File menu show it. To release, raise the version, move the Unreleased notes under a heading for it, commit, then:
@@ -204,6 +206,7 @@ cargo run -- --snap assets/screenshots/split.png --scene split --theme light --s
 - `scripts/notices.py`: the licence notices of the libraries built into Ding
 - `.github/`: CI on every push, and the release and apt repository built and published from a pushed tag
 - `CHANGELOG.md`: what changed in each release
+- `odin/`: an experimental version of Ding in Odin, with its own README
 
 ## Updating Rune
 
